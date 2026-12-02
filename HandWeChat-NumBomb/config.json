@@ -1,0 +1,28 @@
+{
+  "gateway_url": "ws://192.168.228.128:8100/api/v1/gateway/ws/app",
+  "app_id": "number-bomb",
+  "token": "123456",
+  "log_file": "logs/numbomb.log",
+  "log_level": "INFO",
+  "min_players": 1,
+  "range_table": {"3": 100, "5": 200, "9": 500, "13": 1000},
+  "penalties": [
+    "唱一句歌",
+    "讲一个笑话",
+    "模仿一个经典表情或口头禅",
+    "做3个深蹲",
+    "回答一个无伤大雅的真心话",
+    "用方言说一句话",
+	""
+  ],
+  "allow_baosu_prefix": true,
+  "rules": null,
+  "signup_timeout_seconds": 600,
+  "turn_timeout_seconds": 60,
+  "turn_remind_seconds": 30,
+  "idle_timeout_seconds": 900,
+  "pin_hold_seconds": 720,
+  "send_retry_attempts": 3,
+  "send_retry_backoff_seconds": 1.0,
+  "seen_message_limit": 1000
+}

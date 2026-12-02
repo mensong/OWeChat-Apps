@@ -1,0 +1,62 @@
+{
+  "name": "android_aosp_zh_tw_chamfer_st",
+  "n_chars": 16203,
+  "score": "similarity in [0,1]; matrix stores round(score*255) as uint8",
+  "params": {
+    "metric": "chamfer_st",
+    "sigma": 1.5,
+    "tau": 3.0,
+    "k": 50,
+    "render_meta": {
+      "stack": {
+        "description": "AOSP default for a zh-TW device: Roboto for Latin and digits, Noto Sans CJK TC for Han and Bopomofo, Noto Sans CJK SC as fallback. Pixel and most near-stock ROMs ship this pair; brand ROMs (Samsung, Xiaomi, OPPO, vivo) may replace it.",
+        "baseline_font": 1,
+        "fonts": [
+          {
+            "label": "Roboto Regular",
+            "path": "vendor/fonts/Roboto[wdth,wght].ttf",
+            "variation_axes": [
+              400,
+              100
+            ]
+          },
+          {
+            "label": "Noto Sans CJK TC Regular",
+            "path": "vendor/fonts/NotoSansCJK-Regular.ttc",
+            "index": 3
+          },
+          {
+            "label": "Noto Sans CJK SC Regular",
+            "path": "vendor/fonts/NotoSansCJK-Regular.ttc",
+            "index": 2
+          }
+        ]
+      },
+      "canvas": 64,
+      "font_size": 56,
+      "baseline_y": 53.28,
+      "ascent_ratio": 0.88,
+      "renderer": "Pillow 13.0.0 / FreeType, grayscale anti-aliased",
+      "stack_name": "android_aosp_zh_tw"
+    },
+    "lam": 0.5,
+    "scales": [
+      0.8,
+      0.89,
+      1.0,
+      1.12,
+      1.25
+    ],
+    "mu": 0.0
+  },
+  "files": {
+    "neighbors_android_aosp_zh_tw_chamfer_st.tsv": {
+      "bytes": 25806492,
+      "sha256": "4bed0781ff1f41b8ef0cff452646d906ea6360c00282a2aef36608de59b827d7"
+    },
+    "matrix_android_aosp_zh_tw_chamfer_st.triu.u8.xz": {
+      "bytes": 89715008,
+      "sha256": "1433a4ceacbfa59b2a28e1580e15eb443c839e5ca8218da50210d57f4379e64e"
+    }
+  }
+}

@@ -1,0 +1,3 @@
+handwechat-gateway-sdk>=2026.11.22
+croniter>=2.0
+python-dateutil>=2.8

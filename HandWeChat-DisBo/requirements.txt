@@ -1,0 +1,4 @@
+handwechat-gateway-sdk
+websockets
+# 开发/测试
+pytest

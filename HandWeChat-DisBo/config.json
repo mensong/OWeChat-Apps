@@ -1,0 +1,19 @@
+{
+  "gateway_url": "ws://192.168.228.128:8100/api/v1/gateway/ws/app",
+  "app_id": "dice-game",
+  "token": "123456",
+  "database_url": "http://127.0.0.1:8101",
+  "database_token": "dice-game-token",
+  "database_timeout_seconds": 0.5,
+  "log_file": "data/logs/disbo.log",
+  "log_level": "INFO",
+  "bet_window_seconds": 30,
+  "late_bet_grace_seconds": 10,
+  "pin_hold_seconds": 90,
+  "min_bet": 1,
+  "max_bet": 500,
+  "send_retry_attempts": 3,
+  "send_retry_backoff_seconds": 1.0,
+  "seen_message_limit": 1000,
+  "rules": null
+}

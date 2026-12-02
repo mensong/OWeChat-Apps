@@ -1,0 +1,13 @@
+{
+  "app_id": "images",
+  "token": "images-token",
+  "url": "ws://192.168.228.128:8100/api/v1/gateway/ws/app",
+  "log_path": "data/logs/images.log",
+  "image_dir": "D:/Files/Images",
+  "bot_names": ["bot", "饭人休闲传"],
+  "command": "看图",
+  "reply_text": "",
+  "image_extensions": [".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp"],
+  "max_image_bytes": 10485760,
+  "avoid_last": true
+}

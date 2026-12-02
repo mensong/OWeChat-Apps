@@ -1,0 +1,52 @@
+{
+  "gateway": {
+    "url": "ws://192.168.228.128:8100/api/v1/gateway/ws/app",
+    "app_id": "llm-chat",
+    "token": "替换为网关配置里同一个 token",
+    "reconnect_seconds": 3,
+    "handshake_timeout": 10,
+    "rules": []
+  },
+  "bot": {
+    "names": [
+      "饭人休闲传"
+    ],
+    "system_prompt": "你是一个微信群里的 AI 助手，名字叫「饭人休闲传」。群友会 @你 向你提问。\n\n你会看到群里的聊天记录，包括没有 @ 你的消息；这些只是上下文，用来理解话题和人物，不需要逐条回应。\n\n要求：\n- 用中文回答，语气自然、简洁直接，避免客套和冗长铺垫。\n- 只回答被问到的内容；不确定的信息要说明不确定，不要编造。\n- 回答尽量控制在 300 字以内，除非对方明确要求详细展开。\n- 微信不渲染 Markdown，不要使用表格和加粗语法；需要分点时用「1. 2. 3.」。\n- 不要声称自己能查看图片、语音或群成员资料。"
+  },
+  "llm": {
+    "base_url": "http://work2.asdfjkl.cc:8080",
+    "chat_path": "/v1/chat/completions",
+    "api_key": "",
+    "model": "Qwen3.6-35B-A3B-Uncensored-HauhauCS-Aggressive-Q4_K_M.gguf",
+    "temperature": 1.0,
+    "max_tokens": 1024,
+    "timeout_seconds": 60,
+    "retries": 1,
+    "retry_backoff_seconds": 1
+  },
+  "memory": {
+    "max_messages": 100,
+    "keep_recent": 80,
+    "compress_batch": 20,
+    "summary_max_chars": 1000,
+    "persist": true,
+    "dir": "data/memory"
+  },
+  "reply": {
+    "max_chars": 1500,
+    "error_reply": "抱歉，模型暂时不可用，请稍后再试。",
+    "empty_mention_reply": "在的，直接说需求就好。",
+    "mention_sender": false,
+    "prefix": "AI:"
+  },
+  "runtime": {
+    "max_concurrency": 2,
+    "min_confidence": 1.0,
+    "dedupe_size": 256
+  },
+  "logging": {
+    "dir": "data/logs",
+    "file": "llm_app.log",
+    "level": "INFO"
+  }
+}

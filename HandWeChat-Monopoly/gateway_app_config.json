@@ -1,0 +1,15 @@
+{
+  "id": "monopoly",
+  "name": "大富翁",
+  "priority": 20,
+  "token": "monopoly-token",
+  "timeout_ms": 800,
+  "hold_seconds": 600,
+  "can_rewrite": false,
+  "rules": [
+    {"keywords": ["大富翁"]},
+    {"regex": "大\\s*富\\s*翁"},
+    {"regex": "^\\s*(加|摇|买|过|完|保|卡|看|产|帮)\\s*[。，！？.!?]*\\s*$"},
+    {"regex": "^\\s*(建|押|赎|契)\\s*\\S*\\s*[。，！？.!?]*\\s*$"}
+  ]
+}

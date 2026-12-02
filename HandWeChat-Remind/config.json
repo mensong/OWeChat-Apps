@@ -1,0 +1,13 @@
+{
+  "bot_name": "bot",
+  "app_id": "reminder",
+  "token": "123456",
+  "gateway_url": "ws://192.168.228.128:8100/api/v1/gateway/ws/app",
+  "store_path": "data/reminders.json",
+  "log_path": "data/logs/reminder.log",
+  "log_level": "INFO",
+  "merge_max_chars": 500,
+  "min_cron_interval_minutes": 15,
+  "web_host": "0.0.0.0",
+  "web_port": 8200
+}

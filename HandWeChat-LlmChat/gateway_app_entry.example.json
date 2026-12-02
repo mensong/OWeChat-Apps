@@ -1,0 +1,10 @@
+{
+  "id": "llm-chat",
+  "name": "大模型助手",
+  "priority": 999999,
+  "token": "替换为 config.json 里同一个 token",
+  "timeout_ms": 800,
+  "enabled": true,
+  "can_rewrite": false,
+  "rules": []
+}

@@ -1,0 +1,335 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>定时提醒管理</title>
+<style>
+:root { color-scheme: light dark; --bg:#f5f6f8; --card:#fff; --text:#1f2328; --muted:#68707a; --line:#d8dde3; --accent:#2f6fed; --danger:#c62828; }
+@media (prefers-color-scheme: dark) { :root { --bg:#15181c; --card:#1e2227; --text:#e6e9ec; --muted:#9aa3ad; --line:#2f353c; } }
+* { box-sizing: border-box; }
+body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; background:var(--bg); color:var(--text); }
+main { max-width: 1020px; margin: 0 auto; padding: 24px 16px 48px; }
+h1 { font-size: 22px; margin: 0 0 16px; }
+h2 { font-size: 16px; margin: 0 0 12px; }
+.card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; margin-bottom:16px; }
+.row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+.row.space { justify-content: space-between; }
+input, select, button { font: inherit; padding:8px 10px; border-radius:8px; border:1px solid var(--line); background:var(--card); color:var(--text); }
+input { min-width: 0; }
+#trigger { flex: 2 1 320px; }
+#chat_title { flex: 1 1 160px; }
+#message { flex: 2 1 240px; }
+button { cursor:pointer; }
+button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+button.ghost { background:transparent; }
+button.danger { color:var(--danger); background:transparent; padding:4px 10px; }
+.hint { color:var(--muted); font-size: 13px; margin:8px 0 0; }
+.msg { font-size: 13px; margin:8px 0 0; min-height:1em; }
+.msg.ok { color:#1b7f3b; } .msg.err { color:var(--danger); }
+.hidden { display:none; }
+.gen { margin-top:12px; border-top:1px dashed var(--line); padding-top:12px; }
+.gen .row { margin-bottom:8px; }
+.gen input[type=number] { width: 90px; }
+.expr { font-family: ui-monospace, Consolas, monospace; background:var(--bg); padding:8px 10px; border-radius:8px; border:1px solid var(--line); display:inline-block; }
+table { width:100%; border-collapse: collapse; font-size:14px; }
+.table-wrap { overflow-x:auto; }
+th, td { text-align:left; padding:8px 6px; border-bottom:1px solid var(--line); vertical-align: top; white-space:nowrap; }
+td.msg-cell { white-space:normal; max-width:240px; }
+th { color:var(--muted); font-weight:600; font-size:13px; }
+td.mono { font-family: ui-monospace, Consolas, monospace; }
+.tag { display:inline-block; font-size:12px; padding:1px 6px; border-radius:6px; border:1px solid var(--line); color:var(--muted); }
+.preview { margin:8px 0 0; padding-left: 18px; font-family: ui-monospace, Consolas, monospace; font-size:13px; }
+</style>
+</head>
+<body>
+<main>
+<h1>定时提醒管理</h1>
+
+<section class="card">
+  <h2>新增提醒</h2>
+  <div class="row">
+    <input id="trigger" placeholder="触发条件：0.23.*.*.* 或 明天12:30">
+    <input id="chat_title" placeholder="会话名（必填）">
+    <input id="message" placeholder="提醒内容（可空）">
+    <button id="add" class="primary">添加</button>
+    <button id="toggle-gen" class="ghost">cron 生成器</button>
+  </div>
+  <p class="hint">Web 登记的提醒不 @ 任何人；必须填写会话名，只有当前聊天切换到该会话时才会发出；cron 字段用 . 分隔；最小间隔 15 分钟。</p>
+  <p id="add-msg" class="msg"></p>
+
+  <div id="gen" class="gen hidden">
+    <div class="row">
+      <select id="gen-mode">
+        <option value="every">每 N 分钟</option>
+        <option value="hourly">每小时</option>
+        <option value="daily" selected>每天</option>
+        <option value="weekly">每周</option>
+        <option value="monthly">每月</option>
+        <option value="custom">自定义</option>
+      </select>
+      <span id="gen-fields" class="row"></span>
+      <button id="gen-preview" class="ghost">预览</button>
+      <button id="gen-fill" class="ghost">填入表单</button>
+    </div>
+    <p>表达式：<span id="gen-expr" class="expr">-</span></p>
+    <p id="gen-msg" class="msg"></p>
+    <ol id="gen-next" class="preview"></ol>
+  </div>
+</section>
+
+<section class="card">
+  <div class="row space">
+    <h2>提醒列表</h2>
+    <button id="refresh" class="ghost">刷新</button>
+  </div>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>类型</th><th>会话</th><th>触发条件</th><th>内容</th><th>发送者</th><th>下次触发</th><th>上次触发</th><th></th></tr></thead>
+    <tbody id="tbody"></tbody>
+  </table>
+  </div>
+  <p id="empty" class="hint hidden">暂无提醒</p>
+</section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const state = { reminders: [] };
+
+function setMsg(el, text, ok) {
+  el.textContent = text;
+  el.className = 'msg ' + (ok ? 'ok' : 'err');
+}
+
+async function api(path, options) {
+  const res = await fetch(path, options);
+  const text = await res.text();
+  let data = {};
+  try { data = text ? JSON.parse(text) : {}; } catch (e) { data = {}; }
+  if (!res.ok || data.ok === false) {
+    throw new Error(data.error || ('HTTP ' + res.status));
+  }
+  return data;
+}
+
+function cell(text, cls) {
+  const td = document.createElement('td');
+  td.textContent = text;
+  if (cls) td.className = cls;
+  return td;
+}
+
+function render() {
+  const tbody = $('tbody');
+  tbody.textContent = '';
+  $('empty').classList.toggle('hidden', state.reminders.length > 0);
+  for (const r of state.reminders) {
+    const tr = document.createElement('tr');
+    tr.appendChild(cell(r.is_cron ? 'cron' : '一次性', 'tag'));
+    tr.appendChild(cell(r.chat_title || '未绑定（不触发）'));
+    tr.appendChild(cell(r.trigger_time, 'mono'));
+    tr.appendChild(cell(r.message || '（空）', 'msg-cell'));
+    tr.appendChild(cell(r.sender));
+    tr.appendChild(cell(r.next_dt || '-', 'mono'));
+    tr.appendChild(cell(r.last_fired || '-', 'mono'));
+    const td = document.createElement('td');
+    const btn = document.createElement('button');
+    btn.textContent = '删除';
+    btn.className = 'danger';
+    btn.addEventListener('click', () => removeReminder(r));
+    td.appendChild(btn);
+    tr.appendChild(td);
+    tbody.appendChild(tr);
+  }
+}
+
+async function load() {
+  try {
+    const data = await api('/api/reminders');
+    state.reminders = data.reminders;
+    render();
+  } catch (e) {
+    setMsg($('add-msg'), '列表加载失败：' + e.message, false);
+  }
+}
+
+async function addReminder() {
+  const trigger = $('trigger').value.trim();
+  const chatTitle = $('chat_title').value.trim();
+  const message = $('message').value.trim();
+  if (!trigger) {
+    setMsg($('add-msg'), '请填写触发条件。', false);
+    return;
+  }
+  if (!chatTitle) {
+    setMsg($('add-msg'), '请填写会话名。', false);
+    return;
+  }
+  try {
+    const data = await api('/api/reminders', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ trigger: trigger, chat_title: chatTitle, message: message })
+    });
+    setMsg($('add-msg'), data.reply, true);
+    $('trigger').value = '';
+    $('message').value = '';
+    load();
+  } catch (e) {
+    setMsg($('add-msg'), e.message, false);
+  }
+}
+
+async function removeReminder(r) {
+  if (!confirm('确定删除这条提醒？' + r.trigger_time + ' ' + (r.message || ''))) return;
+  try {
+    await api('/api/reminders/' + encodeURIComponent(r.id), { method: 'DELETE' });
+    load();
+  } catch (e) {
+    alert('删除失败：' + e.message);
+  }
+}
+
+function addNumber(box, id, label, value, min, max) {
+  const wrap = document.createElement('label');
+  wrap.className = 'row';
+  wrap.textContent = label;
+  const input = document.createElement('input');
+  input.type = 'number';
+  input.id = id;
+  input.value = value;
+  if (min !== undefined) input.min = min;
+  if (max !== undefined) input.max = max;
+  wrap.appendChild(input);
+  box.appendChild(wrap);
+}
+
+function addWeekday(box) {
+  const wrap = document.createElement('label');
+  wrap.className = 'row';
+  wrap.textContent = '星期';
+  const sel = document.createElement('select');
+  sel.id = 'gen-week-day';
+  const names = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+  for (let i = 0; i < names.length; i++) {
+    const opt = document.createElement('option');
+    opt.value = String(i);
+    opt.textContent = names[i];
+    sel.appendChild(opt);
+  }
+  wrap.appendChild(sel);
+  box.appendChild(wrap);
+}
+
+function addText(box, id, label, value) {
+  const wrap = document.createElement('label');
+  wrap.className = 'row';
+  wrap.textContent = label;
+  const input = document.createElement('input');
+  input.id = id;
+  input.value = value;
+  input.size = 5;
+  wrap.appendChild(input);
+  box.appendChild(wrap);
+}
+
+function buildGenFields() {
+  const mode = $('gen-mode').value;
+  const box = $('gen-fields');
+  box.textContent = '';
+  if (mode === 'every') {
+    addNumber(box, 'gen-n', 'N（分钟）', 15, 15);
+  } else if (mode === 'hourly') {
+    addNumber(box, 'gen-hourly-minute', '分钟', 0, 0, 59);
+  } else if (mode === 'daily') {
+    addNumber(box, 'gen-daily-hour', '时', 9, 0, 23);
+    addNumber(box, 'gen-daily-minute', '分', 0, 0, 59);
+  } else if (mode === 'weekly') {
+    addWeekday(box);
+    addNumber(box, 'gen-week-hour', '时', 9, 0, 23);
+    addNumber(box, 'gen-week-minute', '分', 0, 0, 59);
+  } else if (mode === 'monthly') {
+    addNumber(box, 'gen-month-day', '日', 1, 1, 31);
+    addNumber(box, 'gen-month-hour', '时', 9, 0, 23);
+    addNumber(box, 'gen-month-minute', '分', 0, 0, 59);
+  } else {
+    addText(box, 'gen-m', '分', '*');
+    addText(box, 'gen-h', '时', '*');
+    addText(box, 'gen-dom', '日', '*');
+    addText(box, 'gen-mon', '月', '*');
+    addText(box, 'gen-dow', '周', '*');
+  }
+  updateGenExpr();
+}
+
+function valueOf(id, fallback) {
+  const el = $(id);
+  const v = el ? el.value.trim() : '';
+  return v === '' ? fallback : v;
+}
+
+function genExpr() {
+  const mode = $('gen-mode').value;
+  if (mode === 'every') return '*/' + valueOf('gen-n', '15') + '.*.*.*.*';
+  if (mode === 'hourly') return valueOf('gen-hourly-minute', '0') + '.*.*.*.*';
+  if (mode === 'daily') {
+    return valueOf('gen-daily-minute', '0') + '.' + valueOf('gen-daily-hour', '0') + '.*.*.*';
+  }
+  if (mode === 'weekly') {
+    return valueOf('gen-week-minute', '0') + '.' + valueOf('gen-week-hour', '0') + '.*.*.' + valueOf('gen-week-day', '1');
+  }
+  if (mode === 'monthly') {
+    return valueOf('gen-month-minute', '0') + '.' + valueOf('gen-month-hour', '0') + '.' + valueOf('gen-month-day', '1') + '.*.*';
+  }
+  return ['gen-m', 'gen-h', 'gen-dom', 'gen-mon', 'gen-dow'].map(function (id) {
+    return valueOf(id, '*');
+  }).join('.');
+}
+
+function updateGenExpr() {
+  $('gen-expr').textContent = genExpr();
+}
+
+async function previewCron() {
+  const expr = genExpr();
+  try {
+    const data = await api('/api/cron/preview', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ expr: expr })
+    });
+    setMsg($('gen-msg'), '规范化：' + data.canonical + '，最小间隔 ' + data.min_interval_minutes + ' 分钟', true);
+    const ol = $('gen-next');
+    ol.textContent = '';
+    for (const t of data.next) {
+      const li = document.createElement('li');
+      li.textContent = t.replace('T', ' ');
+      ol.appendChild(li);
+    }
+  } catch (e) {
+    setMsg($('gen-msg'), e.message, false);
+    $('gen-next').textContent = '';
+  }
+}
+
+$('add').addEventListener('click', addReminder);
+$('refresh').addEventListener('click', load);
+$('toggle-gen').addEventListener('click', function () { $('gen').classList.toggle('hidden'); });
+$('gen-mode').addEventListener('change', buildGenFields);
+$('gen').addEventListener('input', updateGenExpr);
+$('gen').addEventListener('change', updateGenExpr);
+$('gen-preview').addEventListener('click', previewCron);
+$('gen-fill').addEventListener('click', function () {
+  $('trigger').value = genExpr();
+  setMsg($('add-msg'), '已填入表达式，请补充会话名和提醒内容后点「添加」。', true);
+});
+$('trigger').addEventListener('keydown', function (e) { if (e.key === 'Enter') addReminder(); });
+$('chat_title').addEventListener('keydown', function (e) { if (e.key === 'Enter') addReminder(); });
+$('message').addEventListener('keydown', function (e) { if (e.key === 'Enter') addReminder(); });
+
+buildGenFields();
+load();
+setInterval(load, 5000);
+</script>
+</body>
+</html>

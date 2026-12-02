@@ -1,0 +1,26 @@
+{
+  "host": "127.0.0.1",
+  "port": 8101,
+  "db_path": "data/handwechat.db",
+  "log_dir": "data/logs",
+  "busy_timeout_ms": 5000,
+  "tx_idle_seconds": 15,
+  "settings": {
+    "initial_coins": 1000,
+    "charm_base": 1000,
+    "charm_decay_period_days": 7,
+    "charm_decay_rate": 0.1
+  },
+  "apps": [
+    {
+      "id": "social-game",
+      "token": "change-me-social-game",
+      "scopes": ["game", "economy", "admin"]
+    },
+    {
+      "id": "monopoly",
+      "token": "change-me-monopoly",
+      "scopes": ["economy"]
+    }
+  ]
+}

@@ -1,0 +1,106 @@
+{
+  "gateway": {
+    "url": "ws://127.0.0.1:8100/api/v1/gateway/ws/app",
+    "app_id": "dispatch",
+    "token": "dispatch-token",
+    "reconnect_seconds": 3.0
+  },
+  "bot_names": ["小助手", "机器人小助手"],
+  "canonical_mention": "@bot",
+  "mention": {
+    "position": ["prefix", "suffix"],
+    "any_name": true,
+    "name_pattern": "^[^\\s@]{1,32}$",
+    "no_space_split": "suffix",
+    "min_command_length": 2,
+    "protected_names": []
+  },
+  "normalize": {
+    "ignore_case": true,
+    "fullwidth_to_halfwidth": true,
+    "remove_all_spaces": true,
+    "strip_trailing_punctuation": true,
+    "ocr_confusions": {},
+    "glyph_confusions": {
+      "enabled": true,
+      "min_score": 0.87,
+      "max_targets": 3,
+      "max_variants": 64,
+      "data_path": ""
+    }
+  },
+  "commands": {
+    "签到": {
+      "aliases": ["signin", "checkin", "签 到", "打卡", "qd"],
+      "require_bot_mention": false
+    },
+    "帮助": {
+      "aliases": ["help", "怎么用"],
+      "require_bot_mention": true
+    },
+    "看图": {
+      "aliases": [],
+      "require_bot_mention": true
+    },
+    "我的提醒": {
+      "aliases": [],
+      "require_bot_mention": true
+    }
+  },
+  "regex_aliases": [
+    {"canonical": "签到", "pattern": "^签到(?:啦|了|呀)?$"}
+  ],
+  "llm": {
+    "enabled": false,
+    "base_url": "https://your-llm-endpoint.example.com",
+    "chat_path": "/v1/chat/completions",
+    "api_key": "",
+    "model": "your-model",
+    "temperature": 0,
+    "max_tokens": 200,
+    "timeout_seconds": 4,
+    "retries": 0,
+    "retry_backoff_seconds": 0.3,
+    "min_confidence": 0.7,
+    "max_input_chars": 500,
+    "cache_size": 256,
+    "json_mode": false,
+    "commands": [
+      {
+        "name": "提醒",
+        "description": "让机器人在指定时间提醒某人做某事",
+        "template": "{time}提醒我{message}",
+        "slots": {
+          "time": "触发时间：HH:MM；明天用「明天HH:MM」；带日期用「YYYY-MM-DD HH:MM」；周期提醒用点分隔的 cron 表达式",
+          "message": {
+            "description": "去掉时间后剩下的提醒内容",
+            "required": false
+          }
+        },
+        "examples": [
+          "12:00叫我吃饭 -> {\"matched\": true, \"command\": \"提醒\", \"confidence\": 0.95, \"slots\": {\"time\": \"12:00\", \"message\": \"吃饭\"}}",
+          "9.59吃饭闹钟 -> {\"matched\": true, \"command\": \"提醒\", \"confidence\": 0.9, \"slots\": {\"time\": \"9:59\", \"message\": \"吃饭\"}}"
+        ]
+      },
+      {
+        "name": "查询提醒",
+        "description": "查看自己已经登记了哪些提醒",
+        "template": "我的提醒",
+        "examples": [
+          "我设了哪些提醒 -> {\"matched\": true, \"command\": \"查询提醒\", \"confidence\": 0.9, \"slots\": {}}"
+        ]
+      },
+      {
+        "name": "看图",
+        "description": "让机器人从图库里随机发一张图片",
+        "template": "看图",
+        "examples": [
+          "来张图 -> {\"matched\": true, \"command\": \"看图\", \"confidence\": 0.9, \"slots\": {}}"
+        ]
+      }
+    ]
+  },
+  "emit_extra": true,
+  "append_notice": false,
+  "skip_non_text": true
+}

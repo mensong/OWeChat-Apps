@@ -1,0 +1,5 @@
+handwechat-gateway-sdk>=2026.11.22
+
+# 测试依赖
+pytest
+freezegun

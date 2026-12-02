@@ -1,0 +1,12 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "reminder-web",
+      "runtimeExecutable": "python",
+      "runtimeArgs": ["main.py"],
+      "port": 8200,
+      "url": "http://localhost:8200"
+    }
+  ]
+}
