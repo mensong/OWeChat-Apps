@@ -152,16 +152,19 @@ class NumBombApp:
         """
         self.logger.info("请求取消置顶 group=%s（offer 驱动时随 decision 下发）", group_id)
 
-    async def _send_text(self, group_id: str, text: str) -> None:
+    async def _send_text(self, group_id: str, text: str,
+                         dispatch_id: str = "") -> None:
         pending = _PendingSend(
             group_id=group_id,
             text=text,
-            dispatch_id="",
+            dispatch_id=dispatch_id,
             attempts_left=max(1, self.config.send_retry_attempts),
         )
         request_id = self._new_request_id()
         try:
-            await self.client.send(text, request_id=request_id)
+            await self.client.send(
+                text, request_id=request_id, dispatch_id=dispatch_id
+            )
         except GatewayClientError as exc:
             self.logger.warning(
                 "发送入队失败 group=%s error=%s，转入后台重试 text=%r",

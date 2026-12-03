@@ -173,18 +173,37 @@ def test_offer_rewritten_without_reply(cfg, tmp_path):
     assert fake.sends == []
 
 
-def test_offer_ignored_when_not_latest(cfg, tmp_path):
+def test_offer_not_latest_still_handled(cfg, tmp_path):
     async def run():
         fake = FakeGateway([make_offer("签到", is_latest=False)])
         engine, gateway = await run_app(fake, cfg, tmp_path / "gw3.db")
         return fake, engine, gateway
 
     fake, engine, gateway = asyncio.run(run())
-    assert fake.decisions[0]["action"] == "rewrite"
-    assert fake.sends == []
-    assert engine.cursor == 0
-    assert gateway.offers == 0
-    assert gateway.rewrites == 1
+    assert fake.decisions[0]["action"] == "consume"
+    assert fake.sends and "签到成功" in fake.sends[0]["text"]
+    assert engine.cursor == 1
+    assert gateway.offers == 1
+    assert gateway.rewrites == 0
+
+
+def test_batch_command_before_latest_is_handled(cfg, tmp_path):
+    """同批只有最后一条 is_latest=True，先到的指令不能被丢掉。"""
+    async def run():
+        fake = FakeGateway([
+            make_offer("签到", is_latest=False, msg_id="1",
+                       dispatch_id="d-1", offer_id="o-1"),
+            make_offer("大家早安", is_latest=False, msg_id="2",
+                       dispatch_id="d-2", offer_id="o-2"),
+            make_offer("大家晚安", is_latest=True, msg_id="3",
+                       dispatch_id="d-3", offer_id="o-3"),
+        ])
+        engine, gateway = await run_app(fake, cfg, tmp_path / "gw3b.db")
+        return fake, engine, gateway
+
+    fake, _engine, gateway = asyncio.run(run())
+    assert fake.sends and "签到成功" in fake.sends[0]["text"]
+    assert gateway.offers == 3
 
 
 def test_upstream_state_updates_context(cfg, tmp_path):

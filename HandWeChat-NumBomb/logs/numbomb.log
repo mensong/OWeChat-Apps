@@ -11945,3 +11945,19 @@
 2026-12-02 20:47:53,603 INFO numbomb.main 数字炸弹应用启动 app_id=number-bomb url=ws://192.168.228.128:8100/api/v1/gateway/ws/app
 2026-12-02 20:47:53,636 INFO numbomb.gateway 已连接网关 ws://192.168.228.128:8100/api/v1/gateway/ws/app，app_id=number-bomb
 2026-12-02 20:47:53,636 INFO numbomb.app 已连接网关 pin=None
+2026-12-03 09:55:25,399 INFO numbomb.app 重复消息只处理一次 msgId=1796213302943-358
+2026-12-03 09:55:53,617 INFO numbomb.app 重复消息只处理一次 msgId=1796213302943-358
+2026-12-03 11:10:09,644 WARNING numbomb.gateway 网关连接中断：连接关闭（rcvd=1012; sent=1012）（3.0 秒后重连）
+2026-12-03 11:11:10,626 WARNING numbomb.gateway 网关仍未恢复：已持续 61 秒，连接失败 13 次（最近错误：ConnectionRefusedError: [WinError 1225] 远程计算机拒绝网络连接。）
+2026-12-03 11:12:10,687 WARNING numbomb.gateway 网关仍未恢复：已持续 121 秒，连接失败 25 次（最近错误：ConnectionRefusedError: [WinError 1225] 远程计算机拒绝网络连接。）
+2026-12-03 11:12:53,748 INFO numbomb.gateway 网关连接已恢复：断线 164.1 秒，连接失败 33 次（最近错误：ConnectionRefusedError: [WinError 1225] 远程计算机拒绝网络连接。）
+2026-12-03 11:12:53,749 INFO numbomb.app 已连接网关 pin=None
+2026-12-03 14:33:00,116 WARNING numbomb.gateway 网关连接中断：连接关闭（无关闭帧）（3.0 秒后重连）
+2026-12-03 14:33:40,040 INFO numbomb.gateway 网关连接已恢复：断线 39.9 秒，连接失败 8 次（最近错误：ConnectionRefusedError: [WinError 1225] 远程计算机拒绝网络连接。）
+2026-12-03 14:33:40,042 INFO numbomb.app 已连接网关 pin=None
+2026-12-03 14:34:10,307 INFO numbomb.main 数字炸弹应用启动 app_id=number-bomb url=ws://192.168.228.128:8100/api/v1/gateway/ws/app
+2026-12-03 14:34:10,326 INFO numbomb.gateway 已连接网关 ws://192.168.228.128:8100/api/v1/gateway/ws/app，app_id=number-bomb
+2026-12-03 14:34:10,327 INFO numbomb.app 已连接网关 pin=None
+2026-12-03 14:46:38,035 WARNING numbomb.gateway 网关连接中断：连接关闭（无关闭帧）（3.0 秒后重连）
+2026-12-03 14:47:21,278 INFO numbomb.gateway 网关连接已恢复：断线 43.2 秒，连接失败 9 次（最近错误：ConnectionRefusedError: [WinError 1225] 远程计算机拒绝网络连接。）
+2026-12-03 14:47:21,278 INFO numbomb.app 已连接网关 pin=None

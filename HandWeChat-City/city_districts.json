@@ -1,0 +1,420 @@
+[
+  {
+    "id": "D01",
+    "name": "鹿鸣花园",
+    "type": "residential",
+    "x0": 0,
+    "y0": 0,
+    "x1": 6,
+    "y1": 7,
+    "crop_x0": 0,
+    "crop_y0": 0,
+    "crop_x1": 8,
+    "crop_y1": 9,
+    "buildings": [
+      "休斯顿公寓",
+      "好莱坞庄园"
+    ]
+  },
+  {
+    "id": "D02",
+    "name": "翡翠小区",
+    "type": "residential",
+    "x0": 8,
+    "y0": 0,
+    "x1": 15,
+    "y1": 7,
+    "crop_x0": 6,
+    "crop_y0": 0,
+    "crop_x1": 17,
+    "crop_y1": 9,
+    "buildings": [
+      "沃尔玛别墅",
+      "布鲁克林社区"
+    ]
+  },
+  {
+    "id": "D03",
+    "name": "观澜家园",
+    "type": "residential",
+    "x0": 17,
+    "y0": 0,
+    "x1": 28,
+    "y1": 7,
+    "crop_x0": 15,
+    "crop_y0": 0,
+    "crop_x1": 30,
+    "crop_y1": 9,
+    "buildings": [
+      "华尔街庄园",
+      "林肯别墅",
+      "麦当劳社区"
+    ]
+  },
+  {
+    "id": "D04",
+    "name": "海棠家园",
+    "type": "residential",
+    "x0": 30,
+    "y0": 0,
+    "x1": 41,
+    "y1": 7,
+    "crop_x0": 28,
+    "crop_y0": 0,
+    "crop_x1": 43,
+    "crop_y1": 9,
+    "buildings": [
+      "拉斯维加斯庄园",
+      "贝尔花园",
+      "强生山庄"
+    ]
+  },
+  {
+    "id": "D05",
+    "name": "初夏步行街",
+    "type": "plaza",
+    "x0": 43,
+    "y0": 0,
+    "x1": 50,
+    "y1": 7,
+    "crop_x0": 41,
+    "crop_y0": 0,
+    "crop_x1": 50,
+    "crop_y1": 9,
+    "buildings": []
+  },
+  {
+    "id": "D06",
+    "name": "云栖家园",
+    "type": "residential",
+    "x0": 0,
+    "y0": 9,
+    "x1": 6,
+    "y1": 20,
+    "crop_x0": 0,
+    "crop_y0": 7,
+    "crop_x1": 8,
+    "crop_y1": 22,
+    "buildings": [
+      "帝国花园",
+      "大通社区"
+    ]
+  },
+  {
+    "id": "D07",
+    "name": "春江小区",
+    "type": "residential",
+    "x0": 8,
+    "y0": 9,
+    "x1": 15,
+    "y1": 20,
+    "crop_x0": 6,
+    "crop_y0": 7,
+    "crop_x1": 17,
+    "crop_y1": 22,
+    "buildings": [
+      "联邦快递山庄",
+      "林肯庄园",
+      "雷神山庄"
+    ]
+  },
+  {
+    "id": "D08",
+    "name": "听雨家园",
+    "type": "residential",
+    "x0": 17,
+    "y0": 9,
+    "x1": 28,
+    "y1": 20,
+    "crop_x0": 15,
+    "crop_y0": 7,
+    "crop_x1": 30,
+    "crop_y1": 22,
+    "buildings": [
+      "好莱坞别墅",
+      "辉瑞花园",
+      "耐克社区",
+      "联邦快递公馆"
+    ]
+  },
+  {
+    "id": "D09",
+    "name": "锦绣公园",
+    "type": "park",
+    "x0": 30,
+    "y0": 9,
+    "x1": 41,
+    "y1": 20,
+    "crop_x0": 28,
+    "crop_y0": 7,
+    "crop_x1": 43,
+    "crop_y1": 22,
+    "buildings": []
+  },
+  {
+    "id": "D10",
+    "name": "向阳社区",
+    "type": "residential",
+    "x0": 43,
+    "y0": 9,
+    "x1": 50,
+    "y1": 20,
+    "crop_x0": 41,
+    "crop_y0": 7,
+    "crop_x1": 50,
+    "crop_y1": 22,
+    "buildings": [
+      "亚特兰大社区",
+      "摩根公馆",
+      "洛克菲勒府邸",
+      "休斯顿公馆"
+    ]
+  },
+  {
+    "id": "D11",
+    "name": "明月花园",
+    "type": "residential",
+    "x0": 0,
+    "y0": 22,
+    "x1": 6,
+    "y1": 31,
+    "crop_x0": 0,
+    "crop_y0": 20,
+    "crop_x1": 8,
+    "crop_y1": 33,
+    "buildings": [
+      "硅谷花园",
+      "通用公馆"
+    ]
+  },
+  {
+    "id": "D12",
+    "name": "青柠家园",
+    "type": "residential",
+    "x0": 8,
+    "y0": 22,
+    "x1": 15,
+    "y1": 31,
+    "crop_x0": 6,
+    "crop_y0": 20,
+    "crop_x1": 17,
+    "crop_y1": 33,
+    "buildings": [
+      "可口可乐府邸",
+      "西雅图公馆",
+      "富兰克林山庄"
+    ]
+  },
+  {
+    "id": "D13",
+    "name": "拾光小区",
+    "type": "residential",
+    "x0": 17,
+    "y0": 22,
+    "x1": 28,
+    "y1": 31,
+    "crop_x0": 15,
+    "crop_y0": 20,
+    "crop_x1": 30,
+    "crop_y1": 33,
+    "buildings": [
+      "布鲁克林公寓",
+      "波音社区",
+      "派拉蒙花园"
+    ]
+  },
+  {
+    "id": "D14",
+    "name": "清和商务区",
+    "type": "commercial",
+    "x0": 30,
+    "y0": 22,
+    "x1": 41,
+    "y1": 31,
+    "crop_x0": 28,
+    "crop_y0": 20,
+    "crop_x1": 43,
+    "crop_y1": 33,
+    "buildings": [
+      "帝国大厦"
+    ]
+  },
+  {
+    "id": "D15",
+    "name": "桃花家园",
+    "type": "residential",
+    "x0": 43,
+    "y0": 22,
+    "x1": 50,
+    "y1": 31,
+    "crop_x0": 41,
+    "crop_y0": 20,
+    "crop_x1": 50,
+    "crop_y1": 33,
+    "buildings": [
+      "甲骨文山庄"
+    ]
+  },
+  {
+    "id": "D16",
+    "name": "碧桂社区",
+    "type": "residential",
+    "x0": 0,
+    "y0": 33,
+    "x1": 6,
+    "y1": 41,
+    "crop_x0": 0,
+    "crop_y0": 31,
+    "crop_x1": 8,
+    "crop_y1": 43,
+    "buildings": [
+      "高盛公馆",
+      "麦迪逊府邸"
+    ]
+  },
+  {
+    "id": "D17",
+    "name": "明月植物园",
+    "type": "park",
+    "x0": 8,
+    "y0": 33,
+    "x1": 15,
+    "y1": 41,
+    "crop_x0": 6,
+    "crop_y0": 31,
+    "crop_x1": 17,
+    "crop_y1": 43,
+    "buildings": []
+  },
+  {
+    "id": "D18",
+    "name": "清和花园",
+    "type": "residential",
+    "x0": 17,
+    "y0": 33,
+    "x1": 28,
+    "y1": 41,
+    "crop_x0": 15,
+    "crop_y0": 31,
+    "crop_x1": 30,
+    "crop_y1": 43,
+    "buildings": [
+      "雷神社区",
+      "环球花园",
+      "西雅图山庄",
+      "强生社区"
+    ]
+  },
+  {
+    "id": "D19",
+    "name": "望山植物园",
+    "type": "park",
+    "x0": 30,
+    "y0": 33,
+    "x1": 41,
+    "y1": 41,
+    "crop_x0": 28,
+    "crop_y0": 31,
+    "crop_x1": 43,
+    "crop_y1": 43,
+    "buildings": []
+  },
+  {
+    "id": "D20",
+    "name": "晴川市民广场",
+    "type": "plaza",
+    "x0": 43,
+    "y0": 33,
+    "x1": 50,
+    "y1": 41,
+    "crop_x0": 41,
+    "crop_y0": 31,
+    "crop_x1": 50,
+    "crop_y1": 43,
+    "buildings": []
+  },
+  {
+    "id": "D21",
+    "name": "青枫花园",
+    "type": "residential",
+    "x0": 0,
+    "y0": 43,
+    "x1": 6,
+    "y1": 50,
+    "crop_x0": 0,
+    "crop_y0": 41,
+    "crop_x1": 8,
+    "crop_y1": 50,
+    "buildings": [
+      "斯坦福别墅"
+    ]
+  },
+  {
+    "id": "D22",
+    "name": "栖霞花园",
+    "type": "residential",
+    "x0": 8,
+    "y0": 43,
+    "x1": 15,
+    "y1": 50,
+    "crop_x0": 6,
+    "crop_y0": 41,
+    "crop_x1": 17,
+    "crop_y1": 50,
+    "buildings": [
+      "甲骨文公寓"
+    ]
+  },
+  {
+    "id": "D23",
+    "name": "橙花家园",
+    "type": "residential",
+    "x0": 17,
+    "y0": 43,
+    "x1": 28,
+    "y1": 50,
+    "crop_x0": 15,
+    "crop_y0": 41,
+    "crop_x1": 30,
+    "crop_y1": 50,
+    "buildings": [
+      "通用社区",
+      "华尔街社区"
+    ]
+  },
+  {
+    "id": "D24",
+    "name": "青柠社区",
+    "type": "residential",
+    "x0": 30,
+    "y0": 43,
+    "x1": 41,
+    "y1": 50,
+    "crop_x0": 28,
+    "crop_y0": 41,
+    "crop_x1": 43,
+    "crop_y1": 50,
+    "buildings": [
+      "斯坦福公馆",
+      "达拉斯社区",
+      "强生府邸"
+    ]
+  },
+  {
+    "id": "D25",
+    "name": "珊瑚社区",
+    "type": "residential",
+    "x0": 43,
+    "y0": 43,
+    "x1": 50,
+    "y1": 50,
+    "crop_x0": 41,
+    "crop_y0": 41,
+    "crop_x1": 50,
+    "crop_y1": 50,
+    "buildings": [
+      "微软别墅",
+      "达拉斯公馆"
+    ]
+  }
+]

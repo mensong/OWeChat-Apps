@@ -101,7 +101,7 @@ class EngineHooks:
     unpin_app: 尝试取消置顶（offer 驱动的结束通过 decision pin=false 落实，定时器驱动的结束只能依赖 TTL）。
     """
 
-    send_text: Callable[[str, str], Awaitable]
+    send_text: Callable[[str, str, str], Awaitable]
     pin_app: Callable[[str], Awaitable]
     unpin_app: Callable[[str], Awaitable]
     randint: Callable[[int, int], int] = random.randint
@@ -153,7 +153,8 @@ class GameEngine:
 
     # ---------- 指令入口 ----------
 
-    async def dispatch(self, group_id: str, text: str, sender: str) -> Outcome:
+    async def dispatch(self, group_id: str, text: str, sender: str,
+                       dispatch_id: str = "") -> Outcome:
         """按优先级处理一条群消息，返回决策结果。
 
         游戏进行中（SIGNUP/PLAYING）的 consume 一律显式续期置顶：实测网关
@@ -161,21 +162,22 @@ class GameEngine:
         不符），不显式续期时长局会在 pin_hold_seconds 后失去优先询问权。
         """
         state = self.get_state(group_id)
-        outcome = await self._dispatch(group_id, text, sender)
+        outcome = await self._dispatch(group_id, text, sender, dispatch_id)
         if outcome.consume and outcome.pin is None and state.status != IDLE:
             outcome.pin = True
         return outcome
 
-    async def _dispatch(self, group_id: str, text: str, sender: str) -> Outcome:
+    async def _dispatch(self, group_id: str, text: str, sender: str,
+                        dispatch_id: str = "") -> Outcome:
         stripped = (text or "").strip()
         state = self.get_state(group_id)
 
         # 优先级 1：强制结束（任意状态）
         if stripped == CMD_END:
-            return await self.force_end(group_id)
+            return await self.force_end(group_id, dispatch_id)
         # 优先级 2：启动
         if stripped == CMD_START:
-            return await self.start(group_id)
+            return await self.start(group_id, dispatch_id)
 
         if state.status == IDLE:
             # IDLE 下报名/取消报名/开始/纯数字一律忽略
@@ -184,32 +186,40 @@ class GameEngine:
         # 优先级 3~5：报名类指令（游戏中）
         if stripped == CMD_JOIN:
             if state.status == SIGNUP:
-                return await self.join(group_id, sender)
-            await self._send(group_id, msg.m_cannot_signup_started())
+                return await self.join(group_id, sender, dispatch_id)
+            await self._send(
+                group_id, msg.m_cannot_signup_started(), dispatch_id
+            )
             return Outcome(consume=True, state=state.status)
         if stripped == CMD_QUIT:
             if state.status == SIGNUP:
-                return await self.quit(group_id, sender)
-            await self._send(group_id, msg.m_cannot_signup_started())
+                return await self.quit(group_id, sender, dispatch_id)
+            await self._send(
+                group_id, msg.m_cannot_signup_started(), dispatch_id
+            )
             return Outcome(consume=True, state=state.status)
         if stripped == CMD_BEGIN:
             if state.status == SIGNUP:
-                return await self.begin(group_id)
-            await self._send(group_id, msg.m_begin_wrong_phase())
+                return await self.begin(group_id, dispatch_id)
+            await self._send(
+                group_id, msg.m_begin_wrong_phase(), dispatch_id
+            )
             return Outcome(consume=True, state=state.status)
 
         # 查询指令：帮助（仅游戏过程中生效，不刷新超时）
         if stripped == CMD_HELP:
-            await self._send(group_id, self._help_text(state))
+            await self._send(
+                group_id, self._help_text(state), dispatch_id
+            )
             return Outcome(consume=True, state=state.status)
 
         # 优先级 6：报数
         number = parse_number(stripped, self.config.allow_baosu_prefix)
         if state.status == PLAYING and isinstance(number, int):
-            return await self.guess(group_id, sender, number)
+            return await self.guess(group_id, sender, number, dispatch_id)
         if state.status == PLAYING and number == "invalid":
             await self._send(
-                group_id, msg.m_parse_fail(state.low, state.high)
+                group_id, msg.m_parse_fail(state.low, state.high), dispatch_id
             )
             return Outcome(consume=True, state=state.status)
         # SIGNUP 下的纯数字、以及其余无关消息：不响应
@@ -217,17 +227,17 @@ class GameEngine:
 
     # ---------- 启动 ----------
 
-    async def start(self, group_id: str) -> Outcome:
+    async def start(self, group_id: str, dispatch_id: str = "") -> Outcome:
         state = self.get_state(group_id)
         if state.status != IDLE:
-            await self._send(group_id, msg.m_start_dup())
+            await self._send(group_id, msg.m_start_dup(), dispatch_id)
             return Outcome(consume=True, state=state.status)
 
         self.hooks.logger.info("收到启动指令 group=%s，尝试置顶", group_id)
         pinned = await self.hooks.pin_app(group_id)
         if not pinned:
             self.hooks.logger.error("置顶失败，不进入报名阶段 group=%s", group_id)
-            await self._send(group_id, msg.m_pin_fail())
+            await self._send(group_id, msg.m_pin_fail(), dispatch_id)
             return Outcome(consume=True, state=IDLE)
 
         state.reset()
@@ -241,27 +251,28 @@ class GameEngine:
             lambda: self._on_signup_timeout(group_id),
         )
         self._refresh_idle_timer(group_id)
-        await self._send(group_id, msg.m_start_ok())
+        await self._send(group_id, msg.m_start_ok(), dispatch_id)
         self.hooks.logger.info("报名阶段开始 group=%s", group_id)
         return Outcome(consume=True, pin=True, state=SIGNUP)
 
     # ---------- 强制结束 ----------
 
-    async def force_end(self, group_id: str) -> Outcome:
+    async def force_end(self, group_id: str, dispatch_id: str = "") -> Outcome:
         state = self.get_state(group_id)
         if state.status == IDLE:
-            await self._send(group_id, msg.m_no_game())
+            await self._send(group_id, msg.m_no_game(), dispatch_id)
             return Outcome(consume=True, state=IDLE)
-        await self.end_game(group_id, "force")
+        await self.end_game(group_id, "force", dispatch_id)
         return Outcome(consume=True, pin=False, state=IDLE)
 
     # ---------- 报名 ----------
 
-    async def join(self, group_id: str, sender: str) -> Outcome:
+    async def join(self, group_id: str, sender: str,
+                   dispatch_id: str = "") -> Outcome:
         state = self.get_state(group_id)
         if sender in state.players:
             await self._send(
-                group_id, msg.m_join_dup(len(state.players))
+                group_id, msg.m_join_dup(len(state.players)), dispatch_id
             )
             return Outcome(consume=True, state=SIGNUP)
         state.players[sender] = Player(
@@ -276,17 +287,18 @@ class GameEngine:
         )
         self._refresh_idle_timer(group_id)
         await self._send(
-            group_id, msg.m_join_ok(sender, len(state.players))
+            group_id, msg.m_join_ok(sender, len(state.players)), dispatch_id
         )
         self.hooks.logger.info(
             "报名成功 group=%s user=%s count=%s", group_id, sender, len(state.players)
         )
         return Outcome(consume=True, state=SIGNUP)
 
-    async def quit(self, group_id: str, sender: str) -> Outcome:
+    async def quit(self, group_id: str, sender: str,
+                   dispatch_id: str = "") -> Outcome:
         state = self.get_state(group_id)
         if sender not in state.players:
-            await self._send(group_id, msg.m_cancel_missing())
+            await self._send(group_id, msg.m_cancel_missing(), dispatch_id)
             return Outcome(consume=True, state=SIGNUP)
         del state.players[sender]
         state.last_action_at = self.hooks.now()
@@ -298,7 +310,7 @@ class GameEngine:
         )
         self._refresh_idle_timer(group_id)
         await self._send(
-            group_id, msg.m_cancel_ok(sender, len(state.players))
+            group_id, msg.m_cancel_ok(sender, len(state.players)), dispatch_id
         )
         self.hooks.logger.info(
             "取消报名 group=%s user=%s count=%s", group_id, sender, len(state.players)
@@ -307,12 +319,14 @@ class GameEngine:
 
     # ---------- 开始 ----------
 
-    async def begin(self, group_id: str) -> Outcome:
+    async def begin(self, group_id: str, dispatch_id: str = "") -> Outcome:
         state = self.get_state(group_id)
         count = len(state.players)
         if count < self.config.min_players:
             await self._send(
-                group_id, msg.m_begin_not_enough(self.config.min_players)
+                group_id,
+                msg.m_begin_not_enough(self.config.min_players),
+                dispatch_id,
             )
             return Outcome(consume=True, state=SIGNUP)
 
@@ -331,7 +345,9 @@ class GameEngine:
         self._start_turn_timer(group_id)
         self._refresh_idle_timer(group_id)
         nickname = state.current_nickname
-        await self._send(group_id, msg.m_begin_ok(nickname, 1, range_max))
+        await self._send(
+            group_id, msg.m_begin_ok(nickname, 1, range_max), dispatch_id
+        )
         self.hooks.logger.info(
             "游戏开始 group=%s count=%s range=0~%s order=%s",
             group_id,
@@ -343,7 +359,8 @@ class GameEngine:
 
     # ---------- 报数 ----------
 
-    async def guess(self, group_id: str, sender: str, x: int) -> Outcome:
+    async def guess(self, group_id: str, sender: str, x: int,
+                    dispatch_id: str = "") -> Outcome:
         state = self.get_state(group_id)
         current_id = state.current_user_id
         current_nickname = state.current_nickname
@@ -351,16 +368,22 @@ class GameEngine:
 
         if sender != current_id:
             await self._send(
-                group_id, msg.m_not_your_turn(current_nickname, low, high)
+                group_id,
+                msg.m_not_your_turn(current_nickname, low, high),
+                dispatch_id,
             )
             return Outcome(consume=True, state=PLAYING)
 
         if x < low or x > high:
-            await self._send(group_id, msg.m_out_of_range(low, high))
+            await self._send(
+                group_id, msg.m_out_of_range(low, high), dispatch_id
+            )
             return Outcome(consume=True, state=PLAYING)
 
         if x == state.bomb:
-            return await self._settle_bomb(group_id, sender, x)
+            return await self._settle_bomb(
+                group_id, sender, x, dispatch_id
+            )
 
         if x < state.bomb:
             state.low = x + 1
@@ -381,13 +404,13 @@ class GameEngine:
         # low <= bomb <= high 恒成立，范围收缩到只剩一个数时该数必为炸弹：
         # 下一位玩家只能报中，直接自动判负
         if state.low == state.high:
-            return await self._auto_bomb_next(group_id, sender)
+            return await self._auto_bomb_next(group_id, sender, dispatch_id)
 
         next_nickname = state.current_nickname
         text += "\n" + msg.m_next_turn(
             next_nickname, state.current_index + 1, state.low, state.high
         )
-        await self._send(group_id, text)
+        await self._send(group_id, text, dispatch_id)
         self.hooks.logger.debug(
             "报数 group=%s user=%s x=%s range=%s~%s next=%s",
             group_id,
@@ -411,7 +434,8 @@ class GameEngine:
             state.high,
         )
 
-    async def _auto_bomb_next(self, group_id: str, killer: str) -> Outcome:
+    async def _auto_bomb_next(self, group_id: str, killer: str,
+                              dispatch_id: str = "") -> Outcome:
         """当前玩家报数后范围只剩炸弹，下一位玩家自动判负。"""
         state = self.get_state(group_id)
         victim = state.current_nickname
@@ -420,15 +444,17 @@ class GameEngine:
         await self._send(
             group_id,
             msg.m_auto_bomb(victim, killer) + "\n" + msg.m_penalty(victim, penalty),
+            dispatch_id,
         )
-        await self._send(group_id, msg.m_new_game_hint())
-        await self.end_game(group_id, "bomb")
+        await self._send(group_id, msg.m_new_game_hint(), dispatch_id)
+        await self.end_game(group_id, "bomb", dispatch_id)
         self.hooks.logger.info(
             "自动判负 group=%s victim=%s killer=%s", group_id, victim, killer
         )
         return Outcome(consume=True, pin=False, state=IDLE)
 
-    async def _settle_bomb(self, group_id: str, sender: str, x: int) -> Outcome:
+    async def _settle_bomb(self, group_id: str, sender: str, x: int,
+                           dispatch_id: str = "") -> Outcome:
         """中雷结算：公布炸弹、发惩罚、统一结束。"""
         state = self.get_state(group_id)
         bomb = state.bomb
@@ -437,14 +463,16 @@ class GameEngine:
         await self._send(
             group_id,
             msg.m_bomb_hit(sender, x, bomb) + "\n" + msg.m_penalty(sender, penalty),
+            dispatch_id,
         )
-        await self._send(group_id, msg.m_new_game_hint())
-        await self.end_game(group_id, "bomb")
+        await self._send(group_id, msg.m_new_game_hint(), dispatch_id)
+        await self.end_game(group_id, "bomb", dispatch_id)
         return Outcome(consume=True, pin=False, state=IDLE)
 
     # ---------- 统一结束 ----------
 
-    async def end_game(self, group_id: str, reason: str) -> None:
+    async def end_game(self, group_id: str, reason: str,
+                       dispatch_id: str = "") -> None:
         """任何结束原因都必须走这里：取消定时器 -> unpin -> 清状态 -> 提示 -> 日志。"""
         state = self._states.get(group_id)
         if state is None or state.status == IDLE:
@@ -461,7 +489,7 @@ class GameEngine:
 
         text = self._end_message(reason, loser, bomb)
         if text:
-            await self._send(group_id, text)
+            await self._send(group_id, text, dispatch_id)
 
         self.hooks.logger.info(
             "游戏结束 group=%s reason=%s bomb=%s players=%s",
@@ -609,5 +637,6 @@ class GameEngine:
 
     # ---------- 工具 ----------
 
-    async def _send(self, group_id: str, text: str) -> None:
-        await self.hooks.send_text(group_id, text)
+    async def _send(self, group_id: str, text: str,
+                    dispatch_id: str = "") -> None:
+        await self.hooks.send_text(group_id, text, dispatch_id)

@@ -65,7 +65,8 @@ class Env:
         self.unpins = 0
         self.now_value = 1000.0
 
-    async def send_text(self, group: str, text: str) -> None:
+    async def send_text(self, group: str, text: str,
+                        dispatch_id: str = "") -> None:
         self.sent.append((group, text))
 
     async def request_unpin(self) -> None:

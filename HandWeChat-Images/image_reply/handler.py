@@ -77,6 +77,7 @@ class ImageReplyApp:
                 image=data,
                 image_name=name,
                 request_id=offer.dispatch_id,
+                dispatch_id=offer.dispatch_id,
             )
             log.info(
                 "已发送图片 path=%s size=%d dispatch=%s",

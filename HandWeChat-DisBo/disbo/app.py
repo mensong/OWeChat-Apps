@@ -19,22 +19,25 @@ import asyncio
 import logging
 import re
 import uuid
+from collections import deque
 from dataclasses import dataclass
 from typing import Optional
 
 from handwechat_gateway_sdk import GatewayClient, PinInfo, SendResult
-from handwechat_gateway_sdk.client import GatewayClientError
 
 from .config import GameConfig
 from .database import DatabaseClient, SharedWallet
 from .engine import CMD_END, CMD_HELP, CMD_START, DiceEngine, EngineHooks
 from .router import OfferRouter
 
+OUTBOX_LIMIT = 100
+
 
 @dataclass
 class _PendingSend:
     group: str
     text: str
+    dispatch_id: str
     attempts_left: int
 
 
@@ -69,6 +72,8 @@ class DiceApp:
             self.engine, config, logging.getLogger("disbo.router")
         )
         self._pending: dict = {}
+        self._outbox: deque = deque()
+        self._background: set = set()
         self._recovery_pending = False
 
     # ---------- SDK 回调 ----------
@@ -116,7 +121,8 @@ class DiceApp:
 
     async def on_pin_expired(self, pin: PinInfo) -> None:
         self.logger.info("置顶已到期 pin_state=%s", pin.state)
-        await self.engine.handle_pin_expired()
+        # 退款要走钱包接口，不能阻塞 SDK 的接收循环（心跳/消息都在里面）。
+        self._spawn(self.engine.handle_pin_expired())
 
     def on_connected(self, pin: Optional[PinInfo]) -> None:
         if pin is None and self.engine.has_game:
@@ -135,6 +141,8 @@ class DiceApp:
             )
         else:
             self.logger.info("已连接网关 pin=%s", pin)
+        if self._outbox:
+            self._spawn(self._flush_outbox())
 
     async def on_chat_changed(self, info) -> None:
         self.logger.info(
@@ -142,7 +150,20 @@ class DiceApp:
             info.chat_title,
             info.chat_type,
         )
-        await self.engine.handle_chat_change(info.chat_title)
+        self._spawn(self.engine.handle_chat_change(info.chat_title))
+
+    def _spawn(self, coro) -> None:
+        task = asyncio.create_task(coro)
+        self._background.add(task)
+        task.add_done_callback(self._background.discard)
+        task.add_done_callback(self._log_task_error)
+
+    def _log_task_error(self, task: asyncio.Task) -> None:
+        if task.cancelled():
+            return
+        error = task.exception()
+        if error is not None:
+            self.logger.error("后台任务异常：%s", error, exc_info=error)
 
     def current_group(self) -> str:
         context = self.client.context if self.client is not None else None
@@ -162,30 +183,64 @@ class DiceApp:
         except Exception as exc:
             self.logger.warning("取消置顶请求失败：%s", exc)
 
-    async def _send_text(self, group: str, text: str) -> None:
-        if self.client is None or not self.client.connected:
+    async def _send_text(self, group: str, text: str, dispatch_id: str = "") -> None:
+        if self.client is None:
             self.logger.warning(
-                "网关未连接，消息未发送 group=%s text=%r", group, text
+                "未配置网关客户端，消息未发送 group=%s text=%r", group, text
             )
             return
         pending = _PendingSend(
             group=group,
             text=text,
+            dispatch_id=dispatch_id,
             attempts_left=max(1, self.config.send_retry_attempts),
         )
+        await self._try_send(pending)
+
+    async def _try_send(self, pending: _PendingSend) -> None:
+        client = self.client
+        if client is None or not client.connected:
+            self._enqueue(pending)
+            return
         request_id = self._new_request_id()
         try:
-            await self.client.send(text, request_id=request_id)
-        except GatewayClientError as exc:
+            await client.send(
+                pending.text,
+                request_id=request_id,
+                dispatch_id=pending.dispatch_id,
+            )
+        except Exception as exc:  # noqa: BLE001 - 连接关闭等异常都要转入重试
             self.logger.warning(
                 "发送入队失败 group=%s error=%s，转入后台重试 text=%r",
-                group,
+                pending.group,
                 exc,
-                text,
+                pending.text,
             )
             self._retry_send(pending)
             return
         self._pending[request_id] = pending
+
+    def _enqueue(self, pending: _PendingSend) -> None:
+        if len(self._outbox) >= OUTBOX_LIMIT:
+            dropped = self._outbox.popleft()
+            self.logger.error(
+                "待发队列已满，丢弃最早消息 group=%s text=%r",
+                dropped.group,
+                dropped.text,
+            )
+        self._outbox.append(pending)
+        self.logger.warning(
+            "网关未连接，消息转入待发队列 group=%s text=%r",
+            pending.group,
+            pending.text,
+        )
+
+    async def _flush_outbox(self) -> None:
+        while self._outbox:
+            client = self.client
+            if client is None or not client.connected:
+                return
+            await self._try_send(self._outbox.popleft())
 
     def _retry_send(self, pending: _PendingSend) -> None:
         if pending.attempts_left <= 1:
@@ -198,23 +253,7 @@ class DiceApp:
 
     async def _delayed_retry(self, pending: _PendingSend) -> None:
         await asyncio.sleep(self.config.send_retry_backoff_seconds)
-        if self.client is None or not self.client.connected:
-            self.logger.warning(
-                "网关仍未连接，放弃本次重试 group=%s", pending.group
-            )
-            return
-        request_id = self._new_request_id()
-        try:
-            await self.client.send(pending.text, request_id=request_id)
-        except GatewayClientError as exc:
-            self.logger.warning(
-                "后台重试入队失败 group=%s error=%s",
-                pending.group,
-                exc,
-            )
-            self._retry_send(pending)
-            return
-        self._pending[request_id] = pending
+        await self._try_send(pending)
 
     @staticmethod
     def _new_request_id() -> str:

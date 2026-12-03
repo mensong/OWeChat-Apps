@@ -43,11 +43,13 @@ def test_start_and_bet():
         assert out.consume and out.pin is True
         assert out.state == "betting"
         assert "骰子猜大小开始" in env.texts()[-1]
+        assert "单注 1~500 金币" in env.texts()[-1]
 
         out = await engine.dispatch(
             "大 100", "张三", "群A", pinned=True, dispatch_id="m1"
         )
         assert out.consume and out.pin is True
+        await engine.wait_idle()
         assert wallet.balances["张三"] == 400
         assert wallet.debits == [("张三", 100, "disbo:bet:m1")]
         assert "下注【大】100" in env.texts()[-1]
@@ -63,19 +65,23 @@ def test_change_bet_and_same_bet():
         await engine.dispatch("猜大小", "张三", "群A")
         await engine.dispatch("大 100", "张三", "群A",
                               pinned=True, dispatch_id="m1")
+        await engine.wait_idle()
         await engine.dispatch("大 300", "张三", "群A",
                               pinned=True, dispatch_id="m2")
+        await engine.wait_idle()
         assert wallet.balances["张三"] == 200
         assert [d[1] for d in wallet.debits] == [100, 200]
         assert "改注【大】300" in env.texts()[-1]
 
         await engine.dispatch("大 300", "张三", "群A",
                               pinned=True, dispatch_id="m3")
+        await engine.wait_idle()
         assert len(wallet.debits) == 2
         assert "无需重复" in env.texts()[-1]
 
         await engine.dispatch("小 50", "张三", "群A",
                               pinned=True, dispatch_id="m4")
+        await engine.wait_idle()
         assert wallet.balances["张三"] == 450
         assert wallet.credits[-1][:3] == ("张三", 250, "dice_refund")
         assert "改注【小】50" in env.texts()[-1]
@@ -92,6 +98,7 @@ def test_insufficient_balance():
         out = await engine.dispatch("大 100", "张三", "群A",
                                     pinned=True, dispatch_id="m1")
         assert out.consume
+        await engine.wait_idle()
         assert wallet.balances["张三"] == 50
         assert wallet.debits == []
         assert "金币不足" in env.texts()[-1]
@@ -133,6 +140,7 @@ def test_late_bet_resets_deadline():
         env.now_value = original - 5
         await engine.dispatch("大 100", "张三", "群A",
                               pinned=True, dispatch_id="m1")
+        await engine.wait_idle()
         first_deadline = env.now_value + 10
         assert game.round.deadline_at == first_deadline
         assert "已重置为 10 秒" in env.texts()[-1]
@@ -140,6 +148,7 @@ def test_late_bet_resets_deadline():
         env.now_value = first_deadline - 3
         await engine.dispatch("小 100", "张三", "群A",
                               pinned=True, dispatch_id="m2")
+        await engine.wait_idle()
         assert game.round.deadline_at == env.now_value + 10
         assert "已重置为 10 秒" in env.texts()[-1]
         await engine.close()
@@ -162,6 +171,7 @@ def test_bet_outside_grace_does_not_extend():
         env.now_value = original - 15
         await engine.dispatch("大 100", "张三", "群A",
                               pinned=True, dispatch_id="m1")
+        await engine.wait_idle()
         assert game.round.deadline_at == original
         assert "已重置" not in env.texts()[-1]
 
@@ -201,6 +211,7 @@ def test_settle_big_win_and_lose():
         assert "-200" in result
         assert "金币榜" not in result
         assert "\n\n🎲 第 2 轮开始" in result
+        assert "单注 1~500 金币" in result
         assert engine._game is not None
         assert engine._game.round.number == 2
         await engine.close()
@@ -248,6 +259,7 @@ def test_end_refunds_bets():
                               pinned=True, dispatch_id="m1")
         await engine.dispatch("小 200", "李四", "群A",
                               pinned=True, dispatch_id="m2")
+        await engine.wait_idle()
         before = len(env.sent)
 
         out = await engine.dispatch("结束骰子", "张三", "群A",
@@ -282,6 +294,7 @@ def test_chat_change_refunds_and_keeps_member_count():
         await engine.dispatch("猜大小", "张三", "群A(32)")
         await engine.dispatch("大 100", "张三", "群A(32)",
                               pinned=True, dispatch_id="m1")
+        await engine.wait_idle()
 
         await engine.handle_chat_change("群A（33）")
         assert engine._game is not None
@@ -302,13 +315,16 @@ def test_chat_change_refunds_and_keeps_member_count():
 def test_pin_expired_refunds():
     async def scenario():
         wallet = FakeWallet()
-        engine, _, _ = make_engine(wallet=wallet)
+        engine, env, _ = make_engine(wallet=wallet)
         await engine.dispatch("猜大小", "张三", "群A")
         await engine.dispatch("大 100", "张三", "群A",
                               pinned=True, dispatch_id="m1")
+        await engine.wait_idle()
         await engine.handle_pin_expired()
         assert engine._game is None
         assert wallet.balances["张三"] == 1000
+        assert "连接中断" in env.texts()[-1]
+        assert "已退还 1 笔" in env.texts()[-1]
 
     run(scenario())
 
@@ -322,9 +338,11 @@ def test_recover_on_pinned_offer():
             pinned=True, dispatch_id="m1", recover=True,
         )
         assert out.consume and out.pin is True
+        await engine.wait_idle()
         assert engine._game is not None
         assert wallet.balances["张三"] == 900
         assert "已恢复骰子游戏" in env.texts()[0]
+        assert "单注 1~500 金币" in env.texts()[0]
         assert "下注【大】100" in env.texts()[1]
         await engine.close()
 
@@ -385,6 +403,120 @@ def test_timer_settles_automatically():
         assert any("第 2 轮开始" in text for text in env.texts())
         # 第 2 轮同样在窗口后无人下注结束；时序慢时可能仍停在第 2 轮。
         assert engine._game is None or engine._game.round.number >= 2
+        await engine.close()
+
+    run(scenario())
+
+
+class BlockingWallet(FakeWallet):
+    """钱包调用挂起，直到 release，用于模拟慢数据服务。"""
+
+    def __init__(self, balances=None):
+        super().__init__(balances)
+        self.started = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def debit(self, group, player, amount, idempotency_key):
+        self.started.set()
+        await self.release.wait()
+        return await super().debit(
+            group, player, amount, idempotency_key
+        )
+
+    async def credit(self, group, player, amount, reason,
+                     idempotency_key):
+        self.started.set()
+        await self.release.wait()
+        return await super().credit(
+            group, player, amount, reason, idempotency_key
+        )
+
+
+def test_slow_wallet_does_not_block_offer_reply():
+    async def scenario():
+        wallet = BlockingWallet({"张三": 500})
+        engine, env, _ = make_engine(wallet=wallet)
+        await engine.dispatch("猜大小", "张三", "群A")
+
+        out = await asyncio.wait_for(
+            engine.dispatch("大 100", "张三", "群A",
+                            pinned=True, dispatch_id="m1"),
+            timeout=0.2,
+        )
+        assert out.consume and out.pin is True
+        await asyncio.wait_for(wallet.started.wait(), 1)
+        assert engine._game.round.pending_bets == 1
+
+        wallet.release.set()
+        await engine.wait_idle()
+        assert wallet.balances["张三"] == 400
+        assert "下注【大】100" in env.texts()[-1]
+        await engine.close()
+
+    run(scenario())
+
+
+def test_second_bet_not_blocked_by_slow_previous_bet():
+    async def scenario():
+        wallet = BlockingWallet({"张三": 500, "李四": 1000})
+        engine, _, _ = make_engine(wallet=wallet)
+        await engine.dispatch("猜大小", "张三", "群A")
+        await engine.dispatch("大 100", "张三", "群A",
+                              pinned=True, dispatch_id="m1")
+        await asyncio.wait_for(wallet.started.wait(), 1)
+
+        out = await asyncio.wait_for(
+            engine.dispatch("小 100", "李四", "群A",
+                            pinned=True, dispatch_id="m2"),
+            timeout=0.2,
+        )
+        assert out.consume and out.pin is True
+
+        wallet.release.set()
+        await engine.wait_idle()
+        assert wallet.balances["张三"] == 400
+        assert wallet.balances["李四"] == 900
+        await engine.close()
+
+    run(scenario())
+
+
+def test_settle_waits_for_slow_bet():
+    async def scenario():
+        wallet = BlockingWallet({"张三": 500})
+        engine, env, _ = make_engine(wallet=wallet)
+        await engine.dispatch("猜大小", "张三", "群A")
+        round_id = engine._game.round.round_id
+        await engine.dispatch("大 100", "张三", "群A",
+                              pinned=True, dispatch_id="m1")
+
+        settle = asyncio.create_task(engine._settle(round_id))
+        await asyncio.sleep(0.05)
+        assert not settle.done()
+
+        wallet.release.set()
+        await asyncio.wait_for(settle, 1)
+        assert wallet.balances["张三"] == 600
+        assert any("第 1 轮开奖" in text for text in env.texts())
+        await engine.close()
+
+    run(scenario())
+
+
+def test_bet_dropped_when_round_already_closed():
+    async def scenario():
+        wallet = BlockingWallet({"张三": 500})
+        engine, env, _ = make_engine(wallet=wallet)
+        await engine.dispatch("猜大小", "张三", "群A")
+        await engine.dispatch("大 100", "张三", "群A",
+                              pinned=True, dispatch_id="m1")
+        # 慢下注还没落账时结束游戏：不应扣款，且要告知玩家。
+        await engine.dispatch("结束骰子", "张三", "群A",
+                              pinned=True, dispatch_id="m2")
+        wallet.release.set()
+        await engine.wait_idle()
+        assert wallet.balances["张三"] == 500
+        assert "本次下注未生效" in env.texts()[-1]
         await engine.close()
 
     run(scenario())

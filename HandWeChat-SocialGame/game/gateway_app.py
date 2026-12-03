@@ -182,10 +182,8 @@ class GatewayApp:
         }, force_title=force_title)
 
     def on_offer(self, offer: Offer) -> Decision:
-        # 网关按消息逐条询问，同批里非最新条目仍按原直连规则丢弃。
-        if offer.message.get("is_latest") is not True:
-            self.rewrites += 1
-            return Decision.rewrite()
+        # 同一批里的每条消息都要处理：批次只有最后一条 is_latest=True，
+        # 按它过滤会丢掉同批中先到的指令。重复投递由引擎的消息 id / 内容去重兜底。
         self.offers += 1
         self.last_offer_at = fmt_iso(self.engine.clock())
         self.engine.set_cursor(offer.cursor)

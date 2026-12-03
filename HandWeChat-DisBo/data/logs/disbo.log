@@ -734,3 +734,314 @@ OSError: [WinError 121] 信号灯超时时间已到
 2026-12-02 20:47:54,293 INFO disbo.main 骰子猜大小启动 app_id=dice-game gateway=ws://192.168.228.128:8100/api/v1/gateway/ws/app database=http://127.0.0.1:8101
 2026-12-02 20:47:54,304 INFO disbo.gateway 已连接网关 ws://192.168.228.128:8100/api/v1/gateway/ws/app，app_id=dice-game
 2026-12-02 20:47:54,305 INFO disbo.app 已连接网关 pin=None
+2026-12-02 23:35:53,206 INFO disbo.engine 游戏开始 group=888种田大队（72）
+2026-12-02 23:35:55,810 INFO disbo.app 发送成功 group=888种田大队（72） request_id=disbo-bf7b5c925e15 text='🎲 骰子猜大小开始！\n请在 30 秒内发送 [大 金额] 或 [小 金额] 下注，例如 [大 100]。\n猜中赢 1 倍，猜错输本金；每人每轮限一注，可改注。\n发送「结束骰子」结束并退还本轮未开奖本金。'
+2026-12-02 23:36:14,974 WARNING disbo.wallet 钱包调用慢 13094ms call=adjust_coins timeout=0.5s
+2026-12-02 23:36:14,974 INFO disbo.engine 最后时刻下注，重置开奖倒计时 group=888种田大队（72） round=1 grace=10.0
+2026-12-02 23:36:14,974 INFO disbo.engine 下注 group=888种田大队（72） player=吃饭 side=大 amount=100 round=1 delta=100
+2026-12-02 23:36:17,543 INFO disbo.app 发送成功 group=888种田大队（72） request_id=disbo-cc58502ad762 text='✅ 吃饭 下注【大】100 金币。\n⏳ 本轮剩余时间已重置为 10 秒。'
+2026-12-02 23:36:34,968 WARNING disbo.wallet 钱包调用慢 10000ms call=reward timeout=0.5s
+2026-12-02 23:36:34,968 INFO disbo.engine 开奖完成 group=888种田大队（72） round=1 point=6 side=大 bets=1
+2026-12-02 23:36:37,516 INFO disbo.app 发送成功 group=888种田大队（72） request_id=disbo-8515fe5b31b7 text='🎲 第 1 轮开奖：⚅ 6 点 → 【大】\n✅ 吃饭 押大 100 → +100\n\n🎲 第 2 轮开始，30 秒内发送 [大 金额] 或 [小 金额] 下注。'
+2026-12-02 23:36:54,982 WARNING disbo.wallet 钱包调用慢 11407ms call=adjust_coins timeout=0.5s
+2026-12-02 23:36:54,982 INFO disbo.engine 最后时刻下注，重置开奖倒计时 group=888种田大队（72） round=2 grace=10.0
+2026-12-02 23:36:54,983 INFO disbo.engine 下注 group=888种田大队（72） player=吃饭 side=小 amount=10 round=2 delta=10
+2026-12-02 23:36:57,548 INFO disbo.app 发送成功 group=888种田大队（72） request_id=disbo-efdde96f13dd text='✅ 吃饭 下注【小】10 金币。\n⏳ 本轮剩余时间已重置为 10 秒。'
+2026-12-02 23:37:04,997 INFO disbo.engine 开奖完成 group=888种田大队（72） round=2 point=5 side=大 bets=1
+2026-12-02 23:37:07,632 INFO disbo.app 发送成功 group=888种田大队（72） request_id=disbo-016d130a7008 text='🎲 第 2 轮开奖：⚄ 5 点 → 【大】\n❌ 吃饭 押小 10 → -10\n\n🎲 第 3 轮开始，30 秒内发送 [大 金额] 或 [小 金额] 下注。'
+2026-12-02 23:37:14,984 WARNING disbo.wallet 钱包调用慢 891ms call=adjust_coins timeout=0.5s
+2026-12-02 23:37:14,984 INFO disbo.engine 下注 group=888种田大队（72） player=吃饭 side=小 amount=20 round=3 delta=20
+2026-12-02 23:37:17,069 INFO disbo.app 发送成功 group=888种田大队（72） request_id=disbo-aa2d042c607e text='✅ 吃饭 下注【小】20 金币。'
+2026-12-02 23:37:34,983 WARNING disbo.wallet 钱包调用慢 1125ms call=adjust_coins timeout=0.5s
+2026-12-02 23:37:34,984 INFO disbo.engine 最后时刻下注，重置开奖倒计时 group=888种田大队（72） round=3 grace=10.0
+2026-12-02 23:37:34,984 INFO disbo.engine 下注 group=888种田大队（72） player=白面馒头 side=小 amount=100 round=3 delta=100
+2026-12-02 23:37:37,068 INFO disbo.app 发送成功 group=888种田大队（72） request_id=disbo-ddd7c6c8a203 text='✅ 白面馒头 下注【小】100 金币。\n⏳ 本轮剩余时间已重置为 10 秒。'
+2026-12-02 23:37:44,990 INFO disbo.engine 开奖完成 group=888种田大队（72） round=3 point=6 side=大 bets=2
+2026-12-02 23:37:47,068 INFO disbo.app 发送成功 group=888种田大队（72） request_id=disbo-bb6c5d1b5964 text='🎲 第 3 轮开奖：⚅ 6 点 → 【大】\n❌ 吃饭 押小 20 → -20\n❌ 白面馒头 押小 100 → -100\n\n🎲 第 4 轮开始，30 秒内发送 [大 金额] 或 [小 金额] 下注。'
+2026-12-02 23:37:57,437 INFO disbo.engine 下注 group=888种田大队（72） player=吃饭 side=大 amount=200 round=4 delta=200
+2026-12-02 23:37:59,518 INFO disbo.app 发送成功 group=888种田大队（72） request_id=disbo-6a293d1b5810 text='✅ 吃饭 下注【大】200 金币。'
+2026-12-02 23:38:09,615 WARNING disbo.wallet 钱包调用慢 4219ms call=adjust_coins timeout=0.5s
+2026-12-02 23:38:09,615 INFO disbo.engine 最后时刻下注，重置开奖倒计时 group=888种田大队（72） round=4 grace=10.0
+2026-12-02 23:38:09,616 INFO disbo.engine 下注 group=888种田大队（72） player=白面馒头 side=大 amount=500 round=4 delta=500
+2026-12-02 23:38:09,623 INFO disbo.engine 最后时刻下注，重置开奖倒计时 group=888种田大队（72） round=4 grace=10.0
+2026-12-02 23:38:09,624 INFO disbo.engine 下注 group=888种田大队（72） player=白面馒头 side=小 amount=300 round=4 delta=-200
+2026-12-02 23:38:12,211 INFO disbo.app 发送成功 group=888种田大队（72） request_id=disbo-8881822cc0b4 text='✅ 白面馒头 下注【大】500 金币。\n⏳ 本轮剩余时间已重置为 10 秒。'
+2026-12-02 23:38:13,793 INFO disbo.app 发送成功 group=888种田大队（72） request_id=disbo-3e21af617b19 text='🔄 白面馒头 改注【小】300 金币。\n⏳ 本轮剩余时间已重置为 10 秒。'
+2026-12-02 23:38:35,005 WARNING disbo.wallet 钱包调用慢 15375ms call=reward timeout=0.5s
+2026-12-02 23:38:35,005 INFO disbo.engine 开奖完成 group=888种田大队（72） round=4 point=1 side=小 bets=2
+2026-12-02 23:38:37,084 INFO disbo.app 发送成功 group=888种田大队（72） request_id=disbo-46603e2b2886 text='🎲 第 4 轮开奖：⚀ 1 点 → 【小】\n❌ 吃饭 押大 200 → -200\n✅ 白面馒头 押小 300 → +300\n\n🎲 第 5 轮开始，30 秒内发送 [大 金额] 或 [小 金额] 下注。'
+2026-12-02 23:38:55,013 WARNING disbo.wallet 钱包调用慢 10609ms call=adjust_coins timeout=0.5s
+2026-12-02 23:38:55,013 INFO disbo.engine 最后时刻下注，重置开奖倒计时 group=888种田大队（72） round=5 grace=10.0
+2026-12-02 23:38:55,014 INFO disbo.engine 下注 group=888种田大队（72） player=吃饭 side=大 amount=100 round=5 delta=100
+2026-12-02 23:38:56,539 INFO disbo.app 发送成功 group=888种田大队（72） request_id=disbo-05a00b689d5c text='✅ 吃饭 下注【大】100 金币。\n⏳ 本轮剩余时间已重置为 10 秒。'
+2026-12-02 23:39:05,023 WARNING disbo.wallet 钱包调用慢 6656ms call=adjust_coins timeout=0.5s
+2026-12-02 23:39:05,023 INFO disbo.engine 最后时刻下注，重置开奖倒计时 group=888种田大队（72） round=5 grace=10.0
+2026-12-02 23:39:05,024 INFO disbo.engine 下注 group=888种田大队（72） player=白面馒头 side=小 amount=200 round=5 delta=200
+2026-12-02 23:39:07,088 INFO disbo.app 发送成功 group=888种田大队（72） request_id=disbo-4ca3bc46614d text='✅ 白面馒头 下注【小】200 金币。\n⏳ 本轮剩余时间已重置为 10 秒。'
+2026-12-02 23:39:17,472 WARNING disbo.wallet 钱包调用慢 2437ms call=reward timeout=0.5s
+2026-12-02 23:39:17,473 INFO disbo.engine 开奖完成 group=888种田大队（72） round=5 point=3 side=小 bets=2
+2026-12-02 23:39:19,606 INFO disbo.app 发送成功 group=888种田大队（72） request_id=disbo-8b7beaad1216 text='🎲 第 5 轮开奖：⚂ 3 点 → 【小】\n❌ 吃饭 押大 100 → -100\n✅ 白面馒头 押小 200 → +200\n\n🎲 第 6 轮开始，30 秒内发送 [大 金额] 或 [小 金额] 下注。'
+2026-12-02 23:39:33,453 WARNING disbo.wallet 钱包调用慢 1515ms call=adjust_coins timeout=0.5s
+2026-12-02 23:39:33,454 ERROR disbo.router 处理消息失败 dispatch_id=8793eddf65bd4bea8fa8af65fd289c80，按无改动 rewrite 放行
+Traceback (most recent call last):
+  File "D:\Work\CodexProjects\HandWeChat-Apps\HandWeChat-DisBo\disbo\router.py", line 55, in handle_offer
+    outcome = await self.engine.dispatch(
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Work\CodexProjects\HandWeChat-Apps\HandWeChat-DisBo\disbo\engine.py", line 157, in dispatch
+    outcome = await self._dispatch(
+              ^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Work\CodexProjects\HandWeChat-Apps\HandWeChat-DisBo\disbo\engine.py", line 203, in _dispatch
+    return await self._bet_locked(
+           ^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Work\CodexProjects\HandWeChat-Apps\HandWeChat-DisBo\disbo\engine.py", line 348, in _bet_locked
+    await self._send(group, text)
+  File "D:\Work\CodexProjects\HandWeChat-Apps\HandWeChat-DisBo\disbo\engine.py", line 539, in _send
+    await self.hooks.send_text(group, text)
+  File "D:\Work\CodexProjects\HandWeChat-Apps\HandWeChat-DisBo\disbo\app.py", line 178, in _send_text
+    await self.client.send(text, request_id=request_id)
+  File "D:\Users\mensong\AppData\Local\Programs\Python\Python311\Lib\site-packages\handwechat_gateway_sdk\client.py", line 375, in send
+    await self._send(payload)
+  File "D:\Users\mensong\AppData\Local\Programs\Python\Python311\Lib\site-packages\handwechat_gateway_sdk\client.py", line 590, in _send
+    await socket.send(json.dumps(payload, ensure_ascii=False))
+  File "D:\Users\mensong\AppData\Local\Programs\Python\Python311\Lib\site-packages\websockets\asyncio\connection.py", line 480, in send
+    async with self.send_context():
+  File "D:\Users\mensong\AppData\Local\Programs\Python\Python311\Lib\contextlib.py", line 210, in __aenter__
+    return await anext(self.gen)
+           ^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Users\mensong\AppData\Local\Programs\Python\Python311\Lib\site-packages\websockets\asyncio\connection.py", line 962, in send_context
+    raise self.close_exc
+websockets.exceptions.ConnectionClosedError: received 4008 (private use) 连续未响应; then sent 4008 (private use) 连续未响应
+2026-12-02 23:39:33,572 WARNING disbo.gateway 网关连接中断：连接关闭（rcvd=4008 连续未响应; sent=4008 连续未响应）（3.0 秒后重连）
+2026-12-02 23:39:36,583 INFO disbo.gateway 网关连接已恢复：断线 3.0 秒，连接失败 1 次（最近错误：连接关闭（rcvd=4008 连续未响应; sent=4008 连续未响应））
+2026-12-02 23:39:36,584 INFO disbo.app 已连接网关 pin=PinInfo(app_id='dice-game', state=None, expires_at='2026-12-02T23:39:39+08:00', hold_seconds=90.0)
+2026-12-02 23:39:39,636 INFO disbo.app 置顶已到期 pin_state=None
+2026-12-02 23:39:39,636 WARNING disbo.engine 置顶到期，清理游戏 group=888种田大队（72）
+2026-12-02 23:39:56,588 WARNING disbo.wallet 钱包调用慢 16953ms call=reward timeout=0.5s
+2026-12-02 23:39:56,588 INFO disbo.engine 游戏结束 group=888种田大队（72） reason=pin_expired bets=1 refund_failed=0
+2026-12-02 23:40:09,154 INFO disbo.app 发送成功 group=888种田大队（72） request_id=disbo-b871ab67c9db text='当前没有进行中的骰子游戏，发送「猜大小」开始。'
+2026-12-02 23:40:24,596 INFO disbo.engine 游戏开始 group=888种田大队（72）
+2026-12-02 23:40:26,626 INFO disbo.app 发送成功 group=888种田大队（72） request_id=disbo-d6822aa4b891 text='🎲 骰子猜大小开始！\n请在 30 秒内发送 [大 金额] 或 [小 金额] 下注，例如 [大 100]。\n猜中赢 1 倍，猜错输本金；每人每轮限一注，可改注。\n发送「结束骰子」结束并退还本轮未开奖本金。'
+2026-12-02 23:40:35,844 WARNING disbo.wallet 钱包调用慢 1516ms call=adjust_coins timeout=0.5s
+2026-12-02 23:40:35,845 INFO disbo.engine 下注 group=888种田大队（72） player=白面馒头 side=大 amount=500 round=1 delta=500
+2026-12-02 23:40:35,850 INFO disbo.engine 下注 group=888种田大队（72） player=吃饭 side=大 amount=100 round=1 delta=100
+2026-12-02 23:40:37,963 INFO disbo.app 发送成功 group=888种田大队（72） request_id=disbo-eef40f503b68 text='✅ 白面馒头 下注【大】500 金币。'
+2026-12-02 23:40:40,003 INFO disbo.app 发送成功 group=888种田大队（72） request_id=disbo-562dcd38a8ce text='✅ 吃饭 下注【大】100 金币。'
+2026-12-02 23:40:56,269 WARNING disbo.wallet 钱包调用慢 1672ms call=reward timeout=0.5s
+2026-12-02 23:40:56,568 WARNING disbo.wallet 钱包调用慢 297ms call=reward timeout=0.5s
+2026-12-02 23:40:56,569 INFO disbo.engine 开奖完成 group=888种田大队（72） round=1 point=6 side=大 bets=2
+2026-12-02 23:40:58,700 INFO disbo.app 发送成功 group=888种田大队（72） request_id=disbo-638cd5fde6d4 text='🎲 第 1 轮开奖：⚅ 6 点 → 【大】\n✅ 白面馒头 押大 500 → +500\n✅ 吃饭 押大 100 → +100\n\n🎲 第 2 轮开始，30 秒内发送 [大 金额] 或 [小 金额] 下注。'
+2026-12-02 23:41:15,273 WARNING disbo.wallet 钱包调用慢 4250ms call=adjust_coins timeout=0.5s
+2026-12-02 23:41:15,274 INFO disbo.engine 下注 group=888种田大队（72） player=白面馒头 side=大 amount=300 round=2 delta=300
+2026-12-02 23:41:15,279 INFO disbo.engine 下注 group=888种田大队（72） player=吃饭 side=小 amount=300 round=2 delta=300
+2026-12-02 23:41:17,835 INFO disbo.app 发送成功 group=888种田大队（72） request_id=disbo-2d56a6754e22 text='✅ 白面馒头 下注【大】300 金币。'
+2026-12-02 23:41:19,347 INFO disbo.app 发送成功 group=888种田大队（72） request_id=disbo-a2b6c983c5ab text='✅ 吃饭 下注【小】300 金币。'
+2026-12-02 23:41:36,568 WARNING disbo.wallet 钱包调用慢 10000ms call=reward timeout=0.5s
+2026-12-02 23:41:36,568 INFO disbo.engine 开奖完成 group=888种田大队（72） round=2 point=3 side=小 bets=2
+2026-12-02 23:41:38,686 INFO disbo.app 发送成功 group=888种田大队（72） request_id=disbo-ff80213da0a1 text='🎲 第 2 轮开奖：⚂ 3 点 → 【小】\n❌ 白面馒头 押大 300 → -300\n✅ 吃饭 押小 300 → +300\n\n🎲 第 3 轮开始，30 秒内发送 [大 金额] 或 [小 金额] 下注。'
+2026-12-02 23:41:56,565 WARNING disbo.wallet 钱包调用慢 4469ms call=adjust_coins timeout=0.5s
+2026-12-02 23:41:56,565 INFO disbo.engine 下注 group=888种田大队（72） player=吃饭 side=小 amount=100 round=3 delta=100
+2026-12-02 23:41:59,123 INFO disbo.app 发送成功 group=888种田大队（72） request_id=disbo-b73b7ff96802 text='✅ 吃饭 下注【小】100 金币。'
+2026-12-02 23:42:16,564 WARNING disbo.wallet 钱包调用慢 10000ms call=reward timeout=0.5s
+2026-12-02 23:42:16,564 INFO disbo.engine 开奖完成 group=888种田大队（72） round=3 point=2 side=小 bets=1
+2026-12-02 23:42:18,647 INFO disbo.app 发送成功 group=888种田大队（72） request_id=disbo-15d7b81b2cb7 text='🎲 第 3 轮开奖：⚁ 2 点 → 【小】\n✅ 吃饭 押小 100 → +100\n\n🎲 第 4 轮开始，30 秒内发送 [大 金额] 或 [小 金额] 下注。'
+2026-12-02 23:42:45,306 INFO disbo.app 置顶已到期 pin_state=None
+2026-12-02 23:42:45,306 WARNING disbo.engine 置顶到期，清理游戏 group=888种田大队（72）
+2026-12-02 23:42:45,307 INFO disbo.engine 游戏结束 group=888种田大队（72） reason=pin_expired bets=0 refund_failed=0
+2026-12-03 01:18:34,010 INFO disbo.engine 游戏开始 group=888种田大队（72）
+2026-12-03 01:18:36,612 INFO disbo.app 发送成功 group=888种田大队（72） request_id=disbo-6495c32324c1 text='🎲 骰子猜大小开始！\n请在 30 秒内发送 [大 金额] 或 [小 金额] 下注，例如 [大 100]。\n猜中赢 1 倍，猜错输本金；每人每轮限一注，可改注。\n发送「结束骰子」结束并退还本轮未开奖本金。'
+2026-12-03 01:18:44,976 INFO disbo.app 发送成功 group=888种田大队（72） request_id=disbo-29d87b724ae6 text='❌ 投注金额需在 1~500 金币之间。'
+2026-12-03 01:18:56,724 WARNING disbo.wallet 钱包调用慢 2781ms call=adjust_coins timeout=0.5s
+2026-12-03 01:18:56,725 INFO disbo.engine 最后时刻下注，重置开奖倒计时 group=888种田大队（72） round=1 grace=10.0
+2026-12-03 01:18:56,726 INFO disbo.engine 下注 group=888种田大队（72） player=白面馒头 side=大 amount=500 round=1 delta=500
+2026-12-03 01:18:58,787 INFO disbo.app 发送成功 group=888种田大队（72） request_id=disbo-e9e01ac520ee text='✅ 白面馒头 下注【大】500 金币。\n⏳ 本轮剩余时间已重置为 10 秒。'
+2026-12-03 01:19:07,041 WARNING disbo.wallet 钱包调用慢 313ms call=reward timeout=0.5s
+2026-12-03 01:19:07,042 INFO disbo.engine 开奖完成 group=888种田大队（72） round=1 point=5 side=大 bets=1
+2026-12-03 01:19:09,127 INFO disbo.app 发送成功 group=888种田大队（72） request_id=disbo-64f64ea6ed0b text='🎲 第 1 轮开奖：⚄ 5 点 → 【大】\n✅ 白面馒头 押大 500 → +500\n\n🎲 第 2 轮开始，30 秒内发送 [大 金额] 或 [小 金额] 下注。'
+2026-12-03 01:19:36,723 WARNING disbo.wallet 钱包调用慢 9531ms call=adjust_coins timeout=0.5s
+2026-12-03 01:19:36,724 INFO disbo.engine 最后时刻下注，重置开奖倒计时 group=888种田大队（72） round=2 grace=10.0
+2026-12-03 01:19:36,724 INFO disbo.engine 下注 group=888种田大队（72） player=白面馒头 side=小 amount=300 round=2 delta=300
+2026-12-03 01:19:39,356 INFO disbo.app 发送成功 group=888种田大队（72） request_id=disbo-d0ce64c4354e text='✅ 白面馒头 下注【小】300 金币。\n⏳ 本轮剩余时间已重置为 10 秒。'
+2026-12-03 01:19:56,723 WARNING disbo.wallet 钱包调用慢 10000ms call=reward timeout=0.5s
+2026-12-03 01:19:56,723 INFO disbo.engine 开奖完成 group=888种田大队（72） round=2 point=2 side=小 bets=1
+2026-12-03 01:19:59,299 INFO disbo.app 发送成功 group=888种田大队（72） request_id=disbo-6920049aff63 text='🎲 第 2 轮开奖：⚁ 2 点 → 【小】\n✅ 白面馒头 押小 300 → +300\n\n🎲 第 3 轮开始，30 秒内发送 [大 金额] 或 [小 金额] 下注。'
+2026-12-03 01:20:12,911 WARNING disbo.wallet 钱包调用慢 12657ms call=adjust_coins timeout=0.5s
+2026-12-03 01:20:12,912 INFO disbo.engine 下注 group=888种田大队（72） player=白面馒头 side=小 amount=300 round=3 delta=300
+2026-12-03 01:20:12,913 INFO disbo.app 置顶已到期 pin_state=None
+2026-12-03 01:20:12,913 WARNING disbo.engine 置顶到期，清理游戏 group=888种田大队（72）
+2026-12-03 01:20:12,936 INFO disbo.engine 游戏结束 group=888种田大队（72） reason=pin_expired bets=1 refund_failed=0
+2026-12-03 01:20:14,947 INFO disbo.app 发送成功 group=888种田大队（72） request_id=disbo-0324ddf5b6a9 text='✅ 白面馒头 下注【小】300 金币。'
+2026-12-03 01:20:17,074 INFO disbo.app 发送成功 group=888种田大队（72） request_id=disbo-85ef4aae32ff text='当前没有进行中的骰子游戏，发送「猜大小」开始。'
+2026-12-03 08:31:53,108 INFO disbo.engine 游戏开始 group=888种田大队（72）
+2026-12-03 08:31:55,677 INFO disbo.app 发送成功 group=888种田大队（72） request_id=disbo-f39b993b26ea text='🎲 骰子猜大小开始！\n请在 30 秒内发送 [大 金额] 或 [小 金额] 下注，例如 [大 100]。\n猜中赢 1 倍，猜错输本金；每人每轮限一注，可改注。\n发送「结束骰子」结束并退还本轮未开奖本金。'
+2026-12-03 08:32:08,355 WARNING disbo.wallet 钱包调用慢 5656ms call=adjust_coins timeout=0.5s
+2026-12-03 08:32:08,356 INFO disbo.engine 下注 group=888种田大队（72） player=吃饭 side=大 amount=100 round=1 delta=100
+2026-12-03 08:32:10,951 INFO disbo.app 发送成功 group=888种田大队（72） request_id=disbo-80dd60d4d65a text='✅ 吃饭 下注【大】100 金币。'
+2026-12-03 08:32:23,112 INFO disbo.engine 开奖完成 group=888种田大队（72） round=1 point=3 side=小 bets=1
+2026-12-03 08:32:25,151 INFO disbo.app 发送成功 group=888种田大队（72） request_id=disbo-3456a8870807 text='🎲 第 1 轮开奖：⚂ 3 点 → 【小】\n❌ 吃饭 押大 100 → -100\n\n🎲 第 2 轮开始，30 秒内发送 [大 金额] 或 [小 金额] 下注。'
+2026-12-03 08:32:37,960 WARNING disbo.wallet 钱包调用慢 6094ms call=adjust_coins timeout=0.5s
+2026-12-03 08:32:37,960 INFO disbo.engine 下注 group=888种田大队（72） player=吃饭 side=小 amount=10 round=2 delta=10
+2026-12-03 08:32:40,475 INFO disbo.app 发送成功 group=888种田大队（72） request_id=disbo-4d191f3a989a text='✅ 吃饭 下注【小】10 金币。'
+2026-12-03 08:32:57,961 WARNING disbo.wallet 钱包调用慢 4860ms call=reward timeout=0.5s
+2026-12-03 08:32:57,961 INFO disbo.engine 开奖完成 group=888种田大队（72） round=2 point=1 side=小 bets=1
+2026-12-03 08:32:59,533 INFO disbo.app 发送成功 group=888种田大队（72） request_id=disbo-7ad7d5ba4d1c text='🎲 第 2 轮开奖：⚀ 1 点 → 【小】\n✅ 吃饭 押小 10 → +10\n\n🎲 第 3 轮开始，30 秒内发送 [大 金额] 或 [小 金额] 下注。'
+2026-12-03 08:33:14,309 WARNING disbo.wallet 钱包调用慢 1500ms call=adjust_coins timeout=0.5s
+2026-12-03 08:33:14,315 ERROR disbo.router 处理消息失败 dispatch_id=801ee03483f44870a95dca8ae7cb0034，按无改动 rewrite 放行
+Traceback (most recent call last):
+  File "D:\Work\CodexProjects\HandWeChat-Apps\HandWeChat-DisBo\disbo\router.py", line 55, in handle_offer
+    outcome = await self.engine.dispatch(
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Work\CodexProjects\HandWeChat-Apps\HandWeChat-DisBo\disbo\engine.py", line 157, in dispatch
+    outcome = await self._dispatch(
+              ^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Work\CodexProjects\HandWeChat-Apps\HandWeChat-DisBo\disbo\engine.py", line 203, in _dispatch
+    return await self._bet_locked(
+           ^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Work\CodexProjects\HandWeChat-Apps\HandWeChat-DisBo\disbo\engine.py", line 348, in _bet_locked
+    await self._send(group, text)
+  File "D:\Work\CodexProjects\HandWeChat-Apps\HandWeChat-DisBo\disbo\engine.py", line 539, in _send
+    await self.hooks.send_text(group, text)
+  File "D:\Work\CodexProjects\HandWeChat-Apps\HandWeChat-DisBo\disbo\app.py", line 178, in _send_text
+    await self.client.send(text, request_id=request_id)
+  File "D:\Users\mensong\AppData\Local\Programs\Python\Python311\Lib\site-packages\handwechat_gateway_sdk\client.py", line 375, in send
+    await self._send(payload)
+  File "D:\Users\mensong\AppData\Local\Programs\Python\Python311\Lib\site-packages\handwechat_gateway_sdk\client.py", line 590, in _send
+    await socket.send(json.dumps(payload, ensure_ascii=False))
+  File "D:\Users\mensong\AppData\Local\Programs\Python\Python311\Lib\site-packages\websockets\asyncio\connection.py", line 480, in send
+    async with self.send_context():
+  File "D:\Users\mensong\AppData\Local\Programs\Python\Python311\Lib\contextlib.py", line 210, in __aenter__
+    return await anext(self.gen)
+           ^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Users\mensong\AppData\Local\Programs\Python\Python311\Lib\site-packages\websockets\asyncio\connection.py", line 962, in send_context
+    raise self.close_exc
+websockets.exceptions.ConnectionClosedError: received 4008 (private use) 连续未响应; then sent 4008 (private use) 连续未响应
+2026-12-03 08:33:14,318 WARNING disbo.gateway 网关连接中断：连接关闭（rcvd=4008 连续未响应; sent=4008 连续未响应）（3.0 秒后重连）
+2026-12-03 08:33:17,334 INFO disbo.gateway 网关连接已恢复：断线 3.0 秒，连接失败 1 次（最近错误：连接关闭（rcvd=4008 连续未响应; sent=4008 连续未响应））
+2026-12-03 08:33:17,335 INFO disbo.app 已连接网关 pin=PinInfo(app_id='dice-game', state='betting', expires_at='2026-12-03T08:33:22+08:00', hold_seconds=90.0)
+2026-12-03 08:33:23,115 INFO disbo.app 置顶已到期 pin_state=betting
+2026-12-03 08:33:23,116 WARNING disbo.engine 置顶到期，清理游戏 group=888种田大队（72）
+2026-12-03 08:33:37,336 WARNING disbo.wallet 钱包调用慢 14219ms call=reward timeout=0.5s
+2026-12-03 08:33:37,336 INFO disbo.engine 游戏结束 group=888种田大队（72） reason=pin_expired bets=1 refund_failed=0
+2026-12-03 08:38:24,607 INFO disbo.app 发送成功 group=888种田大队（72） request_id=disbo-594efb5d8982 text='当前没有进行中的骰子游戏，发送「猜大小」开始。'
+2026-12-03 08:49:27,780 INFO disbo.app 上游会话变化 chat_title='' chat_type=None
+2026-12-03 08:53:10,488 INFO disbo.app 上游会话变化 chat_title='888种田大队（72）' chat_type=group
+2026-12-03 08:53:30,031 INFO disbo.engine 游戏开始 group=888种田大队（72）
+2026-12-03 08:53:32,101 INFO disbo.app 发送成功 group=888种田大队（72） request_id=disbo-1285f5f47afb text='🎲 骰子猜大小开始！\n请在 30 秒内发送 [大 金额] 或 [小 金额] 下注，例如 [大 100]。\n猜中赢 1 倍，猜错输本金；每人每轮限一注，可改注。\n发送「结束骰子」结束并退还本轮未开奖本金。'
+2026-12-03 08:54:00,032 INFO disbo.app 已请求网关撤销置顶
+2026-12-03 08:54:00,032 INFO disbo.engine 无人下注，游戏结束 group=888种田大队（72） round=1
+2026-12-03 08:54:02,076 INFO disbo.app 发送成功 group=888种田大队（72） request_id=disbo-5f98a7d5826d text='🕒 本轮无人下注，骰子游戏结束。'
+2026-12-03 09:02:59,656 INFO disbo.main 骰子猜大小启动 app_id=dice-game gateway=ws://192.168.228.128:8100/api/v1/gateway/ws/app database=http://127.0.0.1:8101
+2026-12-03 09:02:59,675 INFO disbo.gateway 已连接网关 ws://192.168.228.128:8100/api/v1/gateway/ws/app，app_id=dice-game
+2026-12-03 09:02:59,675 INFO disbo.app 已连接网关 pin=None
+2026-12-03 09:03:35,101 INFO disbo.app 上游会话变化 chat_title='' chat_type=None
+2026-12-03 09:03:54,333 INFO disbo.app 上游会话变化 chat_title='测试群聊（2）' chat_type=group
+2026-12-03 09:05:04,793 INFO disbo.engine 游戏开始 group=测试群聊（2）
+2026-12-03 09:05:06,862 INFO disbo.app 发送成功 group=测试群聊（2） request_id=disbo-578cbc6a2bc8 text='🎲 骰子猜大小开始！\n请在 30 秒内发送 [大 金额] 或 [小 金额] 下注，例如 [大 100]。\n猜中赢 1 倍，猜错输本金；每人每轮限一注，可改注。\n发送「结束骰子」结束并退还本轮未开奖本金。'
+2026-12-03 09:05:15,151 INFO disbo.engine 下注 group=测试群聊（2） player=是你的益达 side=大 amount=100 round=1 delta=100
+2026-12-03 09:05:17,225 INFO disbo.app 发送成功 group=测试群聊（2） request_id=disbo-b01c4c16fa6d text='✅ 是你的益达 下注【大】100 金币。'
+2026-12-03 09:05:34,802 INFO disbo.engine 开奖完成 group=测试群聊（2） round=1 point=5 side=大 bets=1
+2026-12-03 09:05:36,855 INFO disbo.app 发送成功 group=测试群聊（2） request_id=disbo-9bad1d88f151 text='🎲 第 1 轮开奖：⚄ 5 点 → 【大】\n✅ 是你的益达 押大 100 → +100\n\n🎲 第 2 轮开始，30 秒内发送 [大 金额] 或 [小 金额] 下注。'
+2026-12-03 09:05:47,603 INFO disbo.engine 下注 group=测试群聊（2） player=是你的益达 side=小 amount=20 round=2 delta=20
+2026-12-03 09:05:50,148 INFO disbo.app 发送成功 group=测试群聊（2） request_id=disbo-a8775d9915c8 text='✅ 是你的益达 下注【小】20 金币。'
+2026-12-03 09:06:04,803 INFO disbo.engine 开奖完成 group=测试群聊（2） round=2 point=5 side=大 bets=1
+2026-12-03 09:06:06,836 INFO disbo.app 发送成功 group=测试群聊（2） request_id=disbo-6f4c1cb4b9ce text='🎲 第 2 轮开奖：⚄ 5 点 → 【大】\n❌ 是你的益达 押小 20 → -20\n\n🎲 第 3 轮开始，30 秒内发送 [大 金额] 或 [小 金额] 下注。'
+2026-12-03 09:06:29,356 INFO disbo.engine 最后时刻下注，重置开奖倒计时 group=测试群聊（2） round=3 grace=10.0
+2026-12-03 09:06:29,356 INFO disbo.engine 下注 group=测试群聊（2） player=是你的益达 side=大 amount=500 round=3 delta=500
+2026-12-03 09:06:31,477 INFO disbo.app 发送成功 group=测试群聊（2） request_id=disbo-46ad3172b8aa text='✅ 是你的益达 下注【大】500 金币。\n⏳ 本轮剩余时间已重置为 10 秒。'
+2026-12-03 09:06:39,368 INFO disbo.engine 开奖完成 group=测试群聊（2） round=3 point=2 side=小 bets=1
+2026-12-03 09:06:41,992 INFO disbo.app 发送成功 group=测试群聊（2） request_id=disbo-ed0d67a12fbd text='🎲 第 3 轮开奖：⚁ 2 点 → 【小】\n❌ 是你的益达 押大 500 → -500\n\n🎲 第 4 轮开始，30 秒内发送 [大 金额] 或 [小 金额] 下注。'
+2026-12-03 09:06:51,288 INFO disbo.app 发送成功 group=测试群聊（2） request_id=disbo-458a0fbc5b24 text='❌ 投注金额需在 1~500 金币之间。'
+2026-12-03 09:06:56,644 INFO disbo.engine 下注 group=测试群聊（2） player=是你的益达 side=大 amount=500 round=4 delta=500
+2026-12-03 09:06:58,732 INFO disbo.app 发送成功 group=测试群聊（2） request_id=disbo-7d41dacfcc7a text='✅ 是你的益达 下注【大】500 金币。'
+2026-12-03 09:07:09,360 INFO disbo.engine 开奖完成 group=测试群聊（2） round=4 point=3 side=小 bets=1
+2026-12-03 09:07:11,478 INFO disbo.app 发送成功 group=测试群聊（2） request_id=disbo-16aed0214f44 text='🎲 第 4 轮开奖：⚂ 3 点 → 【小】\n❌ 是你的益达 押大 500 → -500\n\n🎲 第 5 轮开始，30 秒内发送 [大 金额] 或 [小 金额] 下注。'
+2026-12-03 09:07:39,355 INFO disbo.app 已请求网关撤销置顶
+2026-12-03 09:07:39,355 INFO disbo.engine 无人下注，游戏结束 group=测试群聊（2） round=5
+2026-12-03 09:07:41,452 INFO disbo.app 发送成功 group=测试群聊（2） request_id=disbo-0c612bc89b62 text='🕒 本轮无人下注，骰子游戏结束。'
+2026-12-03 09:14:12,971 INFO disbo.main 收到退出信号，应用停止
+2026-12-03 09:14:16,979 INFO disbo.main 骰子猜大小启动 app_id=dice-game gateway=ws://192.168.228.128:8100/api/v1/gateway/ws/app database=http://127.0.0.1:8101
+2026-12-03 09:14:16,993 INFO disbo.gateway 已连接网关 ws://192.168.228.128:8100/api/v1/gateway/ws/app，app_id=dice-game
+2026-12-03 09:14:16,993 INFO disbo.app 已连接网关 pin=None
+2026-12-03 09:20:45,172 INFO disbo.engine 游戏开始 group=测试群聊（2）
+2026-12-03 09:20:47,733 INFO disbo.app 发送成功 group=测试群聊（2） request_id=disbo-ad1e5af2d691 text='🎲 骰子猜大小开始！\n请在 30 秒内发送 [大 金额] 或 [小 金额] 下注（单注 1~500 金币），例如 [大 100]。\n猜中赢 1 倍，猜错输本金；每人每轮限一注，可改注。\n发送「结束骰子」结束并退还本轮未开奖本金。'
+2026-12-03 09:20:47,892 INFO disbo.app 上游会话变化 chat_title='' chat_type=None
+2026-12-03 09:20:47,892 INFO disbo.engine 聊天标题变化，结束旧局 old=测试群聊（2） new=
+2026-12-03 09:20:47,892 INFO disbo.engine 游戏结束 group=测试群聊（2） reason=chat_change bets=0 refund_failed=0
+2026-12-03 09:20:47,893 INFO disbo.app 已请求网关撤销置顶
+2026-12-03 09:20:52,605 INFO disbo.app 上游会话变化 chat_title='888种田大队（72）' chat_type=group
+2026-12-03 09:21:58,992 INFO disbo.engine 游戏开始 group=888种田大队（72）
+2026-12-03 09:22:01,592 INFO disbo.app 发送成功 group=888种田大队（72） request_id=disbo-e9096cc58ba8 text='🎲 骰子猜大小开始！\n请在 30 秒内发送 [大 金额] 或 [小 金额] 下注（单注 1~500 金币），例如 [大 100]。\n猜中赢 1 倍，猜错输本金；每人每轮限一注，可改注。\n发送「结束骰子」结束并退还本轮未开奖本金。'
+2026-12-03 09:22:10,170 INFO disbo.engine 下注 group=888种田大队（72） player=吃饭 side=大 amount=100 round=1 delta=100
+2026-12-03 09:22:12,246 INFO disbo.app 发送成功 group=888种田大队（72） request_id=disbo-756668c42d1c text='✅ 吃饭 下注【大】100 金币。'
+2026-12-03 09:22:28,994 INFO disbo.engine 开奖完成 group=888种田大队（72） round=1 point=1 side=小 bets=1
+2026-12-03 09:22:31,102 INFO disbo.app 发送成功 group=888种田大队（72） request_id=disbo-27fd742d5363 text='🎲 第 1 轮开奖：⚀ 1 点 → 【小】\n❌ 吃饭 押大 100 → -100\n\n🎲 第 2 轮开始，30 秒内发送 [大 金额] 或 [小 金额] 下注（单注 1~500 金币）。'
+2026-12-03 09:22:58,991 INFO disbo.app 已请求网关撤销置顶
+2026-12-03 09:22:58,991 INFO disbo.engine 无人下注，游戏结束 group=888种田大队（72） round=2
+2026-12-03 09:23:01,090 INFO disbo.app 发送成功 group=888种田大队（72） request_id=disbo-3a800bae06ab text='🕒 本轮无人下注，骰子游戏结束。'
+2026-12-03 11:10:03,451 INFO disbo.app 上游会话变化 chat_title='' chat_type=None
+2026-12-03 11:10:09,640 WARNING disbo.gateway 网关连接中断：连接关闭（rcvd=1012; sent=1012）（3.0 秒后重连）
+2026-12-03 11:11:09,947 WARNING disbo.gateway 网关仍未恢复：已持续 60 秒，连接失败 13 次（最近错误：ConnectionRefusedError: [WinError 1225] 远程计算机拒绝网络连接。）
+2026-12-03 11:12:10,317 WARNING disbo.gateway 网关仍未恢复：已持续 121 秒，连接失败 25 次（最近错误：ConnectionRefusedError: [WinError 1225] 远程计算机拒绝网络连接。）
+2026-12-03 11:12:53,369 INFO disbo.gateway 网关连接已恢复：断线 163.7 秒，连接失败 33 次（最近错误：ConnectionRefusedError: [WinError 1225] 远程计算机拒绝网络连接。）
+2026-12-03 11:12:53,369 INFO disbo.app 已连接网关 pin=None
+2026-12-03 11:13:03,578 INFO disbo.app 上游会话变化 chat_title='888种田大队（72）' chat_type=group
+2026-12-03 11:14:32,331 INFO disbo.app 上游会话变化 chat_title='' chat_type=None
+2026-12-03 11:14:38,953 INFO disbo.app 上游会话变化 chat_title='测试群聊（2）' chat_type=group
+2026-12-03 11:14:59,894 INFO disbo.engine 游戏开始 group=测试群聊（2）
+2026-12-03 11:15:02,003 INFO disbo.app 发送成功 group=测试群聊（2） request_id=disbo-e7ce071a490f text='🎲 骰子猜大小开始！\n请在 30 秒内发送 [大 金额] 或 [小 金额] 下注（单注 1~500 金币），例如 [大 100]。\n猜中赢 1 倍，猜错输本金；每人每轮限一注，可改注。\n发送「结束骰子」结束并退还本轮未开奖本金。'
+2026-12-03 11:15:05,517 INFO disbo.engine 下注 group=测试群聊（2） player=是你的益达 side=大 amount=100 round=1 delta=100
+2026-12-03 11:15:08,037 INFO disbo.app 发送成功 group=测试群聊（2） request_id=disbo-ad141afc97cb text='✅ 是你的益达 下注【大】100 金币。'
+2026-12-03 11:15:29,901 INFO disbo.engine 开奖完成 group=测试群聊（2） round=1 point=6 side=大 bets=1
+2026-12-03 11:15:32,452 INFO disbo.app 发送成功 group=测试群聊（2） request_id=disbo-d695fb763ee1 text='🎲 第 1 轮开奖：⚅ 6 点 → 【大】\n✅ 是你的益达 押大 100 → +100\n\n🎲 第 2 轮开始，30 秒内发送 [大 金额] 或 [小 金额] 下注（单注 1~500 金币）。'
+2026-12-03 11:15:59,905 INFO disbo.app 已请求网关撤销置顶
+2026-12-03 11:15:59,905 INFO disbo.engine 无人下注，游戏结束 group=测试群聊（2） round=2
+2026-12-03 11:16:02,493 INFO disbo.app 发送成功 group=测试群聊（2） request_id=disbo-c6ec68fb86e5 text='🕒 本轮无人下注，骰子游戏结束。'
+2026-12-03 11:21:17,051 INFO disbo.app 上游会话变化 chat_title='' chat_type=None
+2026-12-03 11:21:27,682 INFO disbo.app 上游会话变化 chat_title='888种田大队（72）' chat_type=group
+2026-12-03 13:15:50,993 ERROR asyncio Error on reading from the event loop self pipe
+loop: <ProactorEventLoop running=True closed=False debug=False>
+Traceback (most recent call last):
+  File "D:\Users\mensong\AppData\Local\Programs\Python\Python311\Lib\asyncio\proactor_events.py", line 792, in _loop_self_reading
+    f.result()  # may raise
+    ^^^^^^^^^^
+  File "D:\Users\mensong\AppData\Local\Programs\Python\Python311\Lib\asyncio\windows_events.py", line 854, in _poll
+    value = callback(transferred, key, ov)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Users\mensong\AppData\Local\Programs\Python\Python311\Lib\asyncio\windows_events.py", line 471, in finish_recv
+    return ov.getresult()
+           ^^^^^^^^^^^^^^
+OSError: [WinError 121] 信号灯超时时间已到
+2026-12-03 14:32:58,064 INFO disbo.app 上游会话变化 chat_title='' chat_type=None
+2026-12-03 14:33:00,113 WARNING disbo.gateway 网关连接中断：连接关闭（无关闭帧）（3.0 秒后重连）
+2026-12-03 14:33:39,921 INFO disbo.gateway 网关连接已恢复：断线 39.8 秒，连接失败 8 次（最近错误：ConnectionRefusedError: [WinError 1225] 远程计算机拒绝网络连接。）
+2026-12-03 14:33:39,921 INFO disbo.app 已连接网关 pin=None
+2026-12-03 14:34:11,595 INFO disbo.main 骰子猜大小启动 app_id=dice-game gateway=ws://192.168.228.128:8100/api/v1/gateway/ws/app database=http://127.0.0.1:8101
+2026-12-03 14:34:11,612 INFO disbo.gateway 已连接网关 ws://192.168.228.128:8100/api/v1/gateway/ws/app，app_id=dice-game
+2026-12-03 14:34:11,612 INFO disbo.app 已连接网关 pin=None
+2026-12-03 14:36:02,339 INFO disbo.app 上游会话变化 chat_title='测试群聊（2）' chat_type=group
+2026-12-03 14:36:13,117 INFO disbo.engine 游戏开始 group=测试群聊（2）
+2026-12-03 14:36:15,159 INFO disbo.app 发送成功 group=测试群聊（2） request_id=disbo-102b0658e599 text='🎲 骰子猜大小开始！\n请在 30 秒内发送 [大 金额] 或 [小 金额] 下注（单注 1~500 金币），例如 [大 100]。\n猜中赢 1 倍，猜错输本金；每人每轮限一注，可改注。\n发送「结束骰子」结束并退还本轮未开奖本金。'
+2026-12-03 14:36:43,120 INFO disbo.app 已请求网关撤销置顶
+2026-12-03 14:36:43,120 INFO disbo.engine 无人下注，游戏结束 group=测试群聊（2） round=1
+2026-12-03 14:36:45,227 INFO disbo.app 发送成功 group=测试群聊（2） request_id=disbo-497bea8c702d text='🕒 本轮无人下注，骰子游戏结束。'
+2026-12-03 14:46:30,414 INFO disbo.app 上游会话变化 chat_title='' chat_type=None
+2026-12-03 14:46:38,035 WARNING disbo.gateway 网关连接中断：连接关闭（无关闭帧）（3.0 秒后重连）
+2026-12-03 14:47:21,111 INFO disbo.gateway 网关连接已恢复：断线 43.1 秒，连接失败 9 次（最近错误：ConnectionRefusedError: [WinError 1225] 远程计算机拒绝网络连接。）
+2026-12-03 14:47:21,111 INFO disbo.app 已连接网关 pin=None
+2026-12-03 14:47:37,898 INFO disbo.app 上游会话变化 chat_title='测试群聊（2）' chat_type=group
+2026-12-03 14:47:50,633 INFO disbo.engine 游戏开始 group=测试群聊（2）
+2026-12-03 14:47:52,688 INFO disbo.app 发送成功 group=测试群聊（2） request_id=disbo-27761895bd5d text='🎲 骰子猜大小开始！\n请在 30 秒内发送 [大 金额] 或 [小 金额] 下注（单注 1~500 金币），例如 [大 100]。\n猜中赢 1 倍，猜错输本金；每人每轮限一注，可改注。\n发送「结束骰子」结束并退还本轮未开奖本金。'
+2026-12-03 14:48:20,635 INFO disbo.app 已请求网关撤销置顶
+2026-12-03 14:48:20,635 INFO disbo.engine 无人下注，游戏结束 group=测试群聊（2） round=1
+2026-12-03 14:48:23,206 INFO disbo.app 发送成功 group=测试群聊（2） request_id=disbo-0058d80eeebb text='🕒 本轮无人下注，骰子游戏结束。'
+2026-12-03 15:04:09,065 INFO disbo.app 上游会话变化 chat_title='' chat_type=None
+2026-12-03 15:04:11,436 INFO disbo.app 上游会话变化 chat_title='测试群聊（2）' chat_type=group
+2026-12-03 15:04:35,600 INFO disbo.engine 游戏开始 group=测试群聊（2）
+2026-12-03 15:04:37,691 INFO disbo.app 发送成功 group=测试群聊（2） request_id=disbo-c1710f0a460d text='🎲 骰子猜大小开始！\n请在 30 秒内发送 [大 金额] 或 [小 金额] 下注（单注 1~500 金币），例如 [大 100]。\n猜中赢 1 倍，猜错输本金；每人每轮限一注，可改注。\n发送「结束骰子」结束并退还本轮未开奖本金。'
+2026-12-03 15:04:58,649 INFO disbo.engine 最后时刻下注，重置开奖倒计时 group=测试群聊（2） round=1 grace=10.0
+2026-12-03 15:04:58,649 INFO disbo.engine 下注 group=测试群聊（2） player=是你的益达 side=大 amount=100 round=1 delta=100
+2026-12-03 15:05:00,741 INFO disbo.app 发送成功 group=测试群聊（2） request_id=disbo-73f1deed460b text='✅ 是你的益达 下注【大】100 金币。\n⏳ 本轮剩余时间已重置为 10 秒。'
+2026-12-03 15:05:08,653 INFO disbo.engine 开奖完成 group=测试群聊（2） round=1 point=3 side=小 bets=1
+2026-12-03 15:05:10,241 INFO disbo.app 发送成功 group=测试群聊（2） request_id=disbo-6932b460ab42 text='🎲 第 1 轮开奖：⚂ 3 点 → 【小】\n❌ 是你的益达 押大 100 → -100\n\n🎲 第 2 轮开始，30 秒内发送 [大 金额] 或 [小 金额] 下注（单注 1~500 金币）。'
+2026-12-03 15:05:38,648 INFO disbo.app 已请求网关撤销置顶
+2026-12-03 15:05:38,648 INFO disbo.engine 无人下注，游戏结束 group=测试群聊（2） round=2
+2026-12-03 15:05:40,217 INFO disbo.app 发送成功 group=测试群聊（2） request_id=disbo-f1461b50b462 text='🕒 本轮无人下注，骰子游戏结束。'

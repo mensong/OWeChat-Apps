@@ -18,10 +18,11 @@ RULES = (
 
 
 def m_start_ok(window: float, min_bet: int, max_bet: int) -> str:
+    example = min(max(100, min_bet), max_bet)
     return (
         "🎲 骰子猜大小开始！\n"
-        f"请在 {window:.0f} 秒内发送 [大 金额] 或 [小 金额] 下注，"
-        f"例如 [大 100]。\n"
+        f"请在 {window:.0f} 秒内发送 [大 金额] 或 [小 金额] 下注"
+        f"（单注 {min_bet}~{max_bet} 金币），例如 [大 {example}]。\n"
         "猜中赢 1 倍，猜错输本金；每人每轮限一注，可改注。\n"
         "发送「结束骰子」结束并退还本轮未开奖本金。"
     )
@@ -31,17 +32,21 @@ def m_start_dup(round_no: int) -> str:
     return f"骰子游戏正在进行中，当前第 {round_no} 轮投注。"
 
 
-def m_round_open(round_no: int, window: float) -> str:
+def m_round_open(round_no: int, window: float,
+                 min_bet: int, max_bet: int) -> str:
     return (
         f"🎲 第 {round_no} 轮开始，{window:.0f} 秒内发送 "
-        "[大 金额] 或 [小 金额] 下注。"
+        "[大 金额] 或 [小 金额] 下注"
+        f"（单注 {min_bet}~{max_bet} 金币）。"
     )
 
 
-def m_recovered(round_no: int, window: float) -> str:
+def m_recovered(round_no: int, window: float,
+                min_bet: int, max_bet: int) -> str:
     return (
         f"♻️ 已恢复骰子游戏，第 {round_no} 轮开始，{window:.0f} 秒内发送 "
-        "[大 金额] 或 [小 金额] 下注。"
+        "[大 金额] 或 [小 金额] 下注"
+        f"（单注 {min_bet}~{max_bet} 金币）。"
     )
 
 
@@ -95,6 +100,19 @@ def m_end_ok(refunded: int, failed: int = 0) -> str:
     if failed:
         text += f"其中 {failed} 笔退还失败，请联系管理员。"
     return text
+
+
+def m_end_interrupted(refunded: int, failed: int = 0) -> str:
+    text = "⚠️ 骰子游戏因连接中断已结束。"
+    if refunded:
+        text += f"已退还 {refunded} 笔未开奖本金。"
+    if failed:
+        text += f"其中 {failed} 笔退还失败，请联系管理员。"
+    return text
+
+
+def m_round_closed() -> str:
+    return "⏱️ 本轮投注已结束，本次下注未生效。"
 
 
 def m_no_bets_end() -> str:

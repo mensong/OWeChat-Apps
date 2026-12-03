@@ -78,6 +78,8 @@ class Round:
     deadline_at: float = 0.0
     timer: Optional[asyncio.Task] = None
     settled: bool = False
+    pending_bets: int = 0
+    bets_done: asyncio.Event = field(default_factory=asyncio.Event)
 
 
 @dataclass
@@ -105,7 +107,7 @@ async def _noop_unpin() -> None:
 class EngineHooks:
     """引擎对外的副作用接口，便于测试中替换。"""
 
-    send_text: Callable[[str, str], Awaitable]
+    send_text: Callable[[str, str, str], Awaitable]
     wallet: object
     unpin_app: Callable[[], Awaitable] = _noop_unpin
     randint: Callable[[int, int], int] = random.randint
@@ -120,6 +122,7 @@ class DiceEngine:
         self.config = config
         self.hooks = hooks
         self._game: Optional[GameSession] = None
+        self._bet_tasks: set = set()
         self._lock = asyncio.Lock()
 
     # ---------- 查询 ----------
@@ -152,7 +155,17 @@ class DiceEngine:
 
         游戏进行中的 consume 显式续期置顶：网关对不带 pin 的 consume
         不续期，不显式续期会在 pin_hold_seconds 后失去优先询问权。
+
+        下注走锁外快路径：钱包调用可能超过网关 offer 超时，决策必须
+        立刻返回，扣款与确认交给后台任务。
         """
+        parsed = parse_bet(text)
+        if parsed is not None:
+            outcome = self._try_start_bet(
+                group, sender, parsed, dispatch_id
+            )
+            if outcome is not None:
+                return outcome
         async with self._lock:
             outcome = await self._dispatch(
                 text, sender, group, pinned=pinned,
@@ -165,6 +178,35 @@ class DiceEngine:
             ):
                 outcome.pin = True
             return outcome
+
+    def _try_start_bet(self, group: str, sender: str,
+                       parsed: tuple[str, int],
+                       dispatch_id: str) -> Optional[Outcome]:
+        """下注快路径：只做内存校验并排后台任务，不碰钱包、不抢锁。"""
+        game = self._game
+        if game is None or not sender:
+            return None
+        if normalize_group(game.group) != normalize_group(group):
+            return None
+        side, amount = parsed
+        if not self.config.min_bet <= amount <= self.config.max_bet:
+            return None
+        self._schedule_bet(
+            game, game.round, sender, side, amount, dispatch_id
+        )
+        return Outcome(consume=True, pin=True)
+
+    def _schedule_bet(self, game: GameSession, round_: Round, sender: str,
+                      side: str, amount: int, dispatch_id: str) -> None:
+        round_.pending_bets += 1
+        round_.bets_done.clear()
+        task = asyncio.create_task(
+            self._process_bet(
+                game, round_, sender, side, amount, dispatch_id
+            )
+        )
+        self._bet_tasks.add(task)
+        task.add_done_callback(self._bet_tasks.discard)
 
     async def _dispatch(self, text: str, sender: str, group: str, *,
                         pinned: bool, dispatch_id: str,
@@ -182,20 +224,20 @@ class DiceEngine:
             await self._end_game_locked("chat_change", send_message=False)
 
         if command == CMD_START:
-            return await self._start_locked(group)
+            return await self._start_locked(group, dispatch_id)
 
         if command == CMD_END:
-            return await self._end_command_locked(group)
+            return await self._end_command_locked(group, dispatch_id)
 
         if self._game is None and recover and pinned:
-            await self._rebuild_locked(group)
+            await self._rebuild_locked(group, dispatch_id)
 
         if command == CMD_HELP:
             await self._send(group, msg.m_help(
                 self.config.bet_window_seconds,
                 self.config.min_bet,
                 self.config.max_bet,
-            ))
+            ), dispatch_id)
             return Outcome(consume=True)
 
         parsed = parse_bet(text)
@@ -208,10 +250,10 @@ class DiceEngine:
 
     # ---------- 开局 / 恢复 ----------
 
-    async def _start_locked(self, group: str) -> Outcome:
+    async def _start_locked(self, group: str, dispatch_id: str = "") -> Outcome:
         if self._game is not None:
             await self._send(
-                group, msg.m_start_dup(self._game.round.number)
+                group, msg.m_start_dup(self._game.round.number), dispatch_id
             )
             return Outcome(consume=True, pin=True, state=STATE_BETTING)
         self._game = GameSession(
@@ -227,11 +269,12 @@ class DiceEngine:
                 self.config.min_bet,
                 self.config.max_bet,
             ),
+            dispatch_id,
         )
         self.hooks.logger.info("游戏开始 group=%s", group)
         return Outcome(consume=True, pin=True, state=STATE_BETTING)
 
-    async def _rebuild_locked(self, group: str) -> None:
+    async def _rebuild_locked(self, group: str, dispatch_id: str = "") -> None:
         """网关仍置顶但本地没有对局：重建并开一轮新投注。"""
         self._game = GameSession(
             group=group,
@@ -244,16 +287,21 @@ class DiceEngine:
             msg.m_recovered(
                 self._game.round.number,
                 self.config.bet_window_seconds,
+                self.config.min_bet,
+                self.config.max_bet,
             ),
+            dispatch_id,
         )
         self.hooks.logger.info("重启后重建游戏 group=%s", group)
 
     def _new_round(self, number: int) -> Round:
-        return Round(
+        round_ = Round(
             round_id=uuid.uuid4().hex,
             number=number,
             deadline_at=self.hooks.now() + self.config.bet_window_seconds,
         )
+        round_.bets_done.set()
+        return round_
 
     def _extend_deadline_if_late_locked(self, game: GameSession) -> bool:
         """最后 N 秒内下注时，把开奖倒计时重置为 N 秒。"""
@@ -278,10 +326,10 @@ class DiceEngine:
                           dispatch_id: str) -> Outcome:
         game = self._game
         if game is None:
-            await self._send(group, msg.m_no_game())
+            await self._send(group, msg.m_no_game(), dispatch_id)
             return Outcome(consume=True)
         if not sender:
-            await self._send(group, msg.m_unknown_sender())
+            await self._send(group, msg.m_unknown_sender(), dispatch_id)
             return Outcome(consume=True)
 
         side, amount = parsed
@@ -289,68 +337,123 @@ class DiceEngine:
             await self._send(
                 group,
                 msg.m_bet_invalid(self.config.min_bet, self.config.max_bet),
+                dispatch_id,
             )
             return Outcome(consume=True)
 
-        old = game.round.bets.get(sender)
-        if old is not None and old.side == side and old.amount == amount:
-            await self._send(group, msg.m_bet_unchanged(sender, side, amount))
-            return Outcome(consume=True)
-
-        delta = amount - (old.amount if old is not None else 0)
-        key = f"disbo:bet:{dispatch_id or uuid.uuid4().hex[:16]}"
-
-        if delta > 0:
-            try:
-                await self.hooks.wallet.debit(group, sender, delta, key)
-            except InsufficientCoins:
-                balance = await self._safe_balance(group, sender)
-                await self._send(
-                    group, msg.m_bet_insufficient(sender, amount, balance)
-                )
-                return Outcome(consume=True)
-            except DatabaseError as exc:
-                self.hooks.logger.warning(
-                    "扣款失败 group=%s player=%s error=%s",
-                    group, sender, exc,
-                )
-                await self._send(group, msg.m_wallet_unavailable())
-                return Outcome(consume=True)
-        elif delta < 0:
-            try:
-                await self.hooks.wallet.credit(
-                    group, sender, -delta, "dice_refund", key
-                )
-            except DatabaseError as exc:
-                self.hooks.logger.warning(
-                    "退还旧注失败 group=%s player=%s error=%s",
-                    group, sender, exc,
-                )
-                await self._send(group, msg.m_wallet_unavailable())
-                return Outcome(consume=True)
-
-        game.round.bets[sender] = Bet(
-            player=sender,
-            side=side,
-            amount=amount,
-            dispatch_id=dispatch_id,
-            updated_at=self.hooks.now(),
-        )
-        extended = self._extend_deadline_if_late_locked(game)
-        if old is None:
-            text = msg.m_bet_ok(sender, side, amount)
-        else:
-            text = msg.m_bet_changed(sender, side, amount)
-        if extended:
-            text += "\n" + msg.m_bet_extended(
-                self.config.late_bet_grace_seconds
-            )
-        await self._send(group, text)
-        self.hooks.logger.info(
-            "下注 group=%s player=%s side=%s amount=%s round=%s delta=%s",
-            group, sender, side, amount, game.round.number, delta,
+        # 快路径未命中（恢复对局后首次下注等），这里只做轻量校验并排后台任务。
+        self._schedule_bet(
+            game, game.round, sender, side, amount, dispatch_id
         )
         return Outcome(consume=True)
+
+    async def _process_bet(self, game: GameSession, round_: Round,
+                           sender: str, side: str, amount: int,
+                           dispatch_id: str) -> None:
+        async with self._lock:
+            try:
+                if (self._game is not game or game.closed
+                        or game.round is not round_ or round_.settled):
+                    self.hooks.logger.info(
+                        "本轮已结束，下注未生效 group=%s player=%s",
+                        game.group, sender,
+                    )
+                    await self._send(
+                        game.group, msg.m_round_closed(), dispatch_id
+                    )
+                    return
+
+                old = round_.bets.get(sender)
+                if (old is not None and old.side == side
+                        and old.amount == amount):
+                    await self._send(
+                        game.group,
+                        msg.m_bet_unchanged(sender, side, amount),
+                        dispatch_id,
+                    )
+                    return
+
+                delta = amount - (old.amount if old is not None else 0)
+                key = f"disbo:bet:{dispatch_id or uuid.uuid4().hex[:16]}"
+
+                if delta > 0:
+                    try:
+                        await self.hooks.wallet.debit(
+                            game.group, sender, delta, key
+                        )
+                    except InsufficientCoins:
+                        balance = await self._safe_balance(
+                            game.group, sender
+                        )
+                        await self._send(
+                            game.group,
+                            msg.m_bet_insufficient(sender, amount, balance),
+                            dispatch_id,
+                        )
+                        return
+                    except DatabaseError as exc:
+                        self.hooks.logger.warning(
+                            "扣款失败 group=%s player=%s error=%s",
+                            game.group, sender, exc,
+                        )
+                        await self._send(
+                            game.group, msg.m_wallet_unavailable(), dispatch_id
+                        )
+                        return
+                elif delta < 0:
+                    try:
+                        await self.hooks.wallet.credit(
+                            game.group, sender, -delta, "dice_refund", key
+                        )
+                    except DatabaseError as exc:
+                        self.hooks.logger.warning(
+                            "退还旧注失败 group=%s player=%s error=%s",
+                            game.group, sender, exc,
+                        )
+                        await self._send(
+                            game.group, msg.m_wallet_unavailable(), dispatch_id
+                        )
+                        return
+
+                round_.bets[sender] = Bet(
+                    player=sender,
+                    side=side,
+                    amount=amount,
+                    dispatch_id=dispatch_id,
+                    updated_at=self.hooks.now(),
+                )
+                extended = self._extend_deadline_if_late_locked(game)
+                if old is None:
+                    text = msg.m_bet_ok(sender, side, amount)
+                else:
+                    text = msg.m_bet_changed(sender, side, amount)
+                if extended:
+                    text += "\n" + msg.m_bet_extended(
+                        self.config.late_bet_grace_seconds
+                    )
+                await self._send(game.group, text, dispatch_id)
+                self.hooks.logger.info(
+                    "下注 group=%s player=%s side=%s amount=%s round=%s "
+                    "delta=%s",
+                    game.group, sender, side, amount, round_.number, delta,
+                )
+            except Exception:
+                self.hooks.logger.exception(
+                    "处理下注异常 group=%s player=%s dispatch_id=%s",
+                    game.group, sender, dispatch_id,
+                )
+            finally:
+                round_.pending_bets = max(0, round_.pending_bets - 1)
+                if round_.pending_bets == 0:
+                    round_.bets_done.set()
+
+    async def wait_idle(self) -> None:
+        """等待后台下注处理完成（测试与优雅退出用）。"""
+        while True:
+            pending = [task for task in self._bet_tasks if not task.done()]
+            if not pending:
+                return
+            await asyncio.gather(*pending, return_exceptions=True)
 
     async def _safe_balance(self, group: str, player: str) -> Optional[int]:
         try:
@@ -360,15 +463,19 @@ class DiceEngine:
 
     # ---------- 结束 ----------
 
-    async def _end_command_locked(self, group: str) -> Outcome:
+    async def _end_command_locked(self, group: str,
+                                  dispatch_id: str = "") -> Outcome:
         if self._game is None:
-            await self._send(group, msg.m_no_game())
+            await self._send(group, msg.m_no_game(), dispatch_id)
             return Outcome(consume=True)
-        await self._end_game_locked("force", send_message=True)
+        await self._end_game_locked(
+            "force", send_message=True, dispatch_id=dispatch_id
+        )
         return Outcome(consume=True, pin=False, state=STATE_IDLE)
 
     async def _end_game_locked(self, reason: str,
-                               send_message: bool) -> None:
+                               send_message: bool,
+                               dispatch_id: str = "") -> None:
         game = self._game
         if game is None:
             return
@@ -396,9 +503,12 @@ class DiceEngine:
 
         self._game = None
         if send_message:
-            await self._send(
-                game.group, msg.m_end_ok(len(bets) - failed, failed)
-            )
+            refunded = len(bets) - failed
+            if reason == "pin_expired":
+                text = msg.m_end_interrupted(refunded, failed)
+            else:
+                text = msg.m_end_ok(refunded, failed)
+            await self._send(game.group, text, dispatch_id)
         self.hooks.logger.info(
             "游戏结束 group=%s reason=%s bets=%s refund_failed=%s",
             game.group, reason, len(bets), failed,
@@ -420,14 +530,14 @@ class DiceEngine:
             await self.hooks.unpin_app()
 
     async def handle_pin_expired(self) -> None:
-        """置顶到期兜底：清理对局并退还本轮未开奖本金。"""
+        """置顶到期兜底：清理对局、退还本金并通知群里。"""
         async with self._lock:
             if self._game is None:
                 return
             self.hooks.logger.warning(
                 "置顶到期，清理游戏 group=%s", self._game.group
             )
-            await self._end_game_locked("pin_expired", send_message=False)
+            await self._end_game_locked("pin_expired", send_message=True)
 
     # ---------- 开奖 ----------
 
@@ -463,8 +573,20 @@ class DiceEngine:
             timer.cancel()
 
     async def _settle(self, round_id: str) -> None:
-        async with self._lock:
-            await self._settle_locked(round_id)
+        while True:
+            game = self._game
+            if game is None or game.round.round_id != round_id:
+                return
+            # 开奖前等本轮所有后台下注落账，避免慢钱包导致漏结算。
+            await game.round.bets_done.wait()
+            async with self._lock:
+                game = self._game
+                if game is None or game.round.round_id != round_id:
+                    return
+                if game.round.pending_bets > 0:
+                    continue
+                await self._settle_locked(round_id)
+                return
 
     async def _settle_locked(self, round_id: str) -> None:
         game = self._game
@@ -522,7 +644,10 @@ class DiceEngine:
             "\n".join(lines)
             + "\n\n"
             + msg.m_round_open(
-                next_number, self.config.bet_window_seconds
+                next_number,
+                self.config.bet_window_seconds,
+                self.config.min_bet,
+                self.config.max_bet,
             )
         )
         game.round = self._new_round(next_number)
@@ -535,5 +660,6 @@ class DiceEngine:
 
     # ---------- 工具 ----------
 
-    async def _send(self, group: str, text: str) -> None:
-        await self.hooks.send_text(group, text)
+    async def _send(self, group: str, text: str,
+                    dispatch_id: str = "") -> None:
+        await self.hooks.send_text(group, text, dispatch_id)

@@ -28,7 +28,8 @@ class FakeHooks:
         self.unpinned = []      # [group_id]
         self.now_value = 1000.0
 
-    async def send_text(self, group_id: str, text: str) -> None:
+    async def send_text(self, group_id: str, text: str,
+                        dispatch_id: str = "") -> None:
         self.sent.append((group_id, text))
 
     async def pin_app(self, group_id: str) -> bool:

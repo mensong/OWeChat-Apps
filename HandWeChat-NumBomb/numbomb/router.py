@@ -58,7 +58,7 @@ class OfferRouter:
 
         try:
             outcome = await self.engine.dispatch(
-                group_id, offer.content, offer.sender
+                group_id, offer.content, offer.sender, offer.dispatch_id
             )
         except Exception:
             self.logger.exception("处理消息失败 msgId=%s，按无改动 rewrite 放行", msg_id)

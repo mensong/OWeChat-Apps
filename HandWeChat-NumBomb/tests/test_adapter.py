@@ -38,8 +38,12 @@ class FakeGatewayClient:
 class FakeClockApp(NumBombApp):
     """跳过回执等待逻辑，直接记录发送。"""
 
-    async def _send_text(self, group_id: str, text: str) -> None:
-        await self.client.send(text, request_id=self._new_request_id())
+    async def _send_text(self, group_id: str, text: str,
+                         dispatch_id: str = "") -> None:
+        await self.client.send(
+            text, request_id=self._new_request_id(),
+            dispatch_id=dispatch_id,
+        )
 
 
 def _make_router(hooks: FakeHooks = None, group: str = "群A"):

@@ -69,6 +69,7 @@ def test_router_uses_dispatch_id_for_wallet_key():
         await router.handle_offer(
             make_offer("大100", "张三", "4", dispatch_id="d-b"), "群A"
         )
+        await engine.wait_idle()
         assert wallet.debits == [("张三", 100, "disbo:bet:d-b")]
         await engine.close()
 
