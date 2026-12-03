@@ -376,8 +376,6 @@ def next_actions(state: GameState) -> str:
         return "「摇」「保」「卡」「看」「产」"
     if state.rolled:
         return "「建」「押 地块」「赎 地块」「看」「产」「完」"
-    if state.doubles > 0:
-        return "「摇」再掷，或「完」"
     return "「摇」「看」「产」「帮」"
 
 

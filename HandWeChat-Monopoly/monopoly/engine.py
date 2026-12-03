@@ -72,8 +72,7 @@ class Engine:
         state.phase = PHASE_PLAYING
         state.turn = 0
         state.round_no = 1
-        state.dice = (0, 0)
-        state.doubles = 0
+        state.dice = 0
         state.rolled = False
         state.pending = None
         state.paused = False
@@ -111,42 +110,18 @@ class Engine:
             raise RuleError("本回合已经掷过骰子，输入「完」")
 
         msgs: list[str] = []
-        d1 = self.rng.randint(1, 6)
-        d2 = self.rng.randint(1, 6)
-        total = d1 + d2
-        doubles = d1 == d2
-        self.state.dice = (d1, d2)
-        msgs.append(f"骰子：{d1} + {d2} = {total}")
+        total = self.rng.randint(1, 6)
+        self.state.dice = total
+        msgs.append(f"骰子：{total}")
 
         if player.in_jail:
-            self._jail_roll(player, total, doubles, msgs)
+            self._jail_roll(player, total, msgs)
             return msgs
-
-        if doubles:
-            self.state.doubles += 1
-            if self.state.doubles >= 3:
-                msgs.append(f"{name} 连续三次对子，直接入狱")
-                self._send_to_jail(player, msgs)
-                self.state.rolled = True
-                self.state.doubles = 0
-                return msgs
-        else:
-            self.state.doubles = 0
 
         self.state.rolled = True
         self._move(player, total, msgs)
         if not player.bankrupt:
             self._land(player, msgs, total)
-
-        if player.bankrupt or self.state.pending is not None:
-            return msgs
-        if player.in_jail:
-            self.state.doubles = 0
-            self.state.rolled = True
-            return msgs
-        if doubles and self.state.doubles > 0:
-            msgs.append(f"{name} 掷出对子，可以再掷一次")
-            self.state.rolled = False
         return msgs
 
     def buy(self, name: str) -> list[str]:
@@ -165,7 +140,6 @@ class Engine:
         deed.mortgaged = False
         self.state.pending = None
         msgs = [f"{name} 买下 {tile(index).name}（-{price}，余额 {player.cash}）"]
-        self._allow_extra_roll(name, msgs)
         return msgs
 
     def decline(self, name: str) -> list[str]:
@@ -176,14 +150,13 @@ class Engine:
         index = int(pending["tile"])
         self.state.pending = None
         msgs = [f"{name} 放弃购买 {tile(index).name}，地产留在银行"]
-        self._allow_extra_roll(name, msgs)
         return msgs
 
     def end_turn(self, name: str) -> list[str]:
         self._require_current(name)
         if self.state.pending is not None:
             raise RuleError("请先处理购买选择")
-        if not self.state.rolled and self.state.doubles == 0:
+        if not self.state.rolled:
             raise RuleError("本回合还没掷骰子")
         msgs: list[str] = []
         self._next_turn(msgs)
@@ -393,32 +366,13 @@ class Engine:
             raise RuleError(f"还没轮到你，当前是 {current.name if current else '?'}")
         return player
 
-    def _allow_extra_roll(self, name: str, msgs: list[str]) -> None:
-        if 0 < self.state.doubles < 3:
-            self.state.rolled = False
-            msgs.append(f"{name} 掷出对子，可以再掷一次")
-
-    def _jail_roll(
-        self, player: Player, total: int, doubles: bool, msgs: list[str]
-    ) -> None:
-        if doubles:
-            player.in_jail = False
-            player.jail_turns = 0
-            self.state.rolled = True
-            self.state.doubles = 0
-            msgs.append(f"{player.name} 掷出对子，出狱并前进 {total} 步")
-            self._move(player, total, msgs)
-            if not player.bankrupt:
-                self._land(player, msgs, total)
-            return
-
+    def _jail_roll(self, player: Player, total: int, msgs: list[str]) -> None:
         player.jail_turns += 1
-        self.state.doubles = 0
+        self.state.rolled = True
         if player.jail_turns < 3:
-            self.state.rolled = True
             msgs.append(
-                f"{player.name} 未掷出对子，仍在监狱"
-                f"（第 {player.jail_turns}/3 回合）"
+                f"{player.name} 仍在监狱（第 {player.jail_turns}/3 回合），"
+                "可「保」或「卡」出狱"
             )
             return
 
@@ -428,7 +382,6 @@ class Engine:
             return
         player.in_jail = False
         player.jail_turns = 0
-        self.state.rolled = True
         msgs.append(f"{player.name} 出狱并前进 {total} 步")
         self._move(player, total, msgs)
         if not player.bankrupt:
@@ -795,7 +748,6 @@ class Engine:
         if self.max_rounds and state.round_no > self.max_rounds:
             msgs.extend(self._finish(f"达到 {self.max_rounds} 回合上限"))
             return
-        state.dice = (0, 0)
-        state.doubles = 0
+        state.dice = 0
         state.rolled = False
         state.pending = None

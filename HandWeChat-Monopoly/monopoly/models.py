@@ -79,8 +79,7 @@ class GameState:
     deeds: dict[int, Deed] = field(default_factory=dict)
     turn: int = 0
     round_no: int = 1
-    dice: tuple[int, int] = (0, 0)
-    doubles: int = 0
+    dice: int = 0
     rolled: bool = False
     pending: Optional[dict[str, Any]] = None
     paused: bool = False
@@ -127,8 +126,7 @@ class GameState:
             "deeds": {str(k): v.to_dict() for k, v in self.deeds.items()},
             "turn": self.turn,
             "round_no": self.round_no,
-            "dice": list(self.dice),
-            "doubles": self.doubles,
+            "dice": self.dice,
             "rolled": self.rolled,
             "pending": self.pending,
             "paused": self.paused,
@@ -149,7 +147,6 @@ class GameState:
             phase=str(data.get("phase") or PHASE_LOBBY),
             turn=int(data.get("turn") or 0),
             round_no=int(data.get("round_no") or 1),
-            doubles=int(data.get("doubles") or 0),
             rolled=bool(data.get("rolled")),
             pending=data.get("pending") if isinstance(data.get("pending"), dict) else None,
             paused=bool(data.get("paused")),
@@ -175,7 +172,11 @@ class GameState:
                     continue
                 if 0 <= index < len(BOARD) and isinstance(value, dict):
                     state.deeds[index] = Deed.from_dict(value)
-        dice = data.get("dice") or [0, 0]
-        if isinstance(dice, (list, tuple)) and len(dice) == 2:
-            state.dice = (int(dice[0]), int(dice[1]))
+        dice = data.get("dice") or 0
+        if isinstance(dice, (list, tuple)):
+            dice = sum(int(part) for part in dice)
+        try:
+            state.dice = int(dice)
+        except (TypeError, ValueError):
+            state.dice = 0
         return state

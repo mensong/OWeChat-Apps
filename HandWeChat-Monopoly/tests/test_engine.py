@@ -76,7 +76,7 @@ def test_unlimited_players() -> None:
 def test_move_collects_go() -> None:
     state = make_state()
     state.players[0].position = 26
-    engine = Engine(state, rng=SeqRng([1, 1]))
+    engine = Engine(state, rng=SeqRng([2]))
     engine.roll("张三")
     assert state.players[0].position == 0
     assert state.players[0].cash == 1700
@@ -87,7 +87,7 @@ def test_monopoly_double_rent() -> None:
     state.deed(1).owner = "张三"
     state.deed(3).owner = "张三"
     state.turn = 1
-    engine = Engine(state, rng=SeqRng([1, 2]))
+    engine = Engine(state, rng=SeqRng([3]))
     msgs = engine.roll("李四")
     assert state.players[1].position == 3
     assert state.players[1].cash == 1492
@@ -101,7 +101,7 @@ def test_house_rent() -> None:
     state.deed(3).owner = "张三"
     state.deed(3).houses = 2
     state.turn = 1
-    engine = Engine(state, rng=SeqRng([1, 2]))
+    engine = Engine(state, rng=SeqRng([3]))
     engine.roll("李四")
     # 波罗的海大道 2 栋房租金 60
     assert state.players[1].cash == 1440
@@ -112,7 +112,7 @@ def test_railroad_rent() -> None:
     state.deed(5).owner = "张三"
     state.deed(16).owner = "张三"
     state.turn = 1
-    engine = Engine(state, rng=SeqRng([1, 4]))
+    engine = Engine(state, rng=SeqRng([5]))
     engine.roll("李四")
     assert state.players[1].position == 5
     # 两座铁路租金 50
@@ -124,7 +124,7 @@ def test_utility_rent() -> None:
     state.deed(11).owner = "张三"
     state.turn = 1
     state.players[1].position = 9
-    engine = Engine(state, rng=SeqRng([1, 1]))
+    engine = Engine(state, rng=SeqRng([2]))
     engine.roll("李四")
     assert state.players[1].position == 11
     # 单个公用事业：骰子 2 点 * 4 = 8
@@ -137,7 +137,7 @@ def test_jail_third_turn_pays_and_moves() -> None:
     player.in_jail = True
     player.jail_turns = 2
     player.position = 7
-    engine = Engine(state, rng=SeqRng([2, 3]))
+    engine = Engine(state, rng=SeqRng([5]))
     msgs = engine.roll("张三")
     assert player.cash == 1450
     assert player.in_jail is False
@@ -145,16 +145,19 @@ def test_jail_third_turn_pays_and_moves() -> None:
     assert any("强制支付" in msg for msg in msgs)
 
 
-def test_jail_doubles_escapes() -> None:
+def test_jail_roll_does_not_escape() -> None:
     state = make_state()
     player = state.players[0]
     player.in_jail = True
     player.jail_turns = 0
     player.position = 7
-    engine = Engine(state, rng=SeqRng([3, 3]))
-    engine.roll("张三")
-    assert player.in_jail is False
-    assert player.position == 13
+    engine = Engine(state, rng=SeqRng([6]))
+    msgs = engine.roll("张三")
+    assert player.in_jail is True
+    assert player.jail_turns == 1
+    assert player.position == 7
+    assert state.rolled is True
+    assert any("仍在监狱" in msg for msg in msgs)
 
 
 def test_build_requires_monopoly() -> None:
@@ -197,7 +200,7 @@ def test_mortgaged_property_no_rent() -> None:
     state.deed(3).owner = "张三"
     state.deed(3).mortgaged = True
     state.turn = 1
-    engine = Engine(state, rng=SeqRng([1, 2]))
+    engine = Engine(state, rng=SeqRng([3]))
     engine.roll("李四")
     assert state.players[1].cash == 1500
 
@@ -208,7 +211,7 @@ def test_bankruptcy_transfers_assets_and_finishes() -> None:
     state.deed(25).houses = 5
     state.players[0].cash = 10
     state.players[0].position = 19
-    engine = Engine(state, rng=SeqRng([1, 5]))
+    engine = Engine(state, rng=SeqRng([6]))
     msgs = engine.roll("张三")
     assert state.players[0].bankrupt is True
     assert state.phase == PHASE_FINISHED
@@ -217,18 +220,13 @@ def test_bankruptcy_transfers_assets_and_finishes() -> None:
     assert any("破产" in msg for msg in msgs)
 
 
-def test_three_doubles_jails() -> None:
+def test_single_die_message() -> None:
     state = make_state()
-    engine = Engine(state, rng=SeqRng([2, 2, 2, 2, 2, 2]))
-    engine.roll("张三")
-    assert state.pending is None
-    engine.roll("张三")
-    assert state.pending is not None
-    engine.decline("张三")
-    engine.roll("张三")
-    player = state.players[0]
-    assert player.in_jail is True
-    assert player.position == 7
+    engine = Engine(state, rng=SeqRng([4]))
+    msgs = engine.roll("张三")
+    assert msgs[0] == "骰子：4"
+    assert state.dice == 4
+    assert state.players[0].position == 4
 
 
 def test_chance_advance_to_go() -> None:
@@ -236,7 +234,7 @@ def test_chance_advance_to_go() -> None:
     state.players[0].position = 15
     state.chest_order = [0] + list(range(1, 16))
     state.chest_pos = 0
-    engine = Engine(state, rng=SeqRng([1, 1]))
+    engine = Engine(state, rng=SeqRng([2]))
     engine.roll("张三")
     assert state.players[0].position == 0
     assert state.players[0].cash == 1700
@@ -247,7 +245,7 @@ def test_nearest_railroad_from_chance() -> None:
     state.players[0].position = 6
     state.chance_order = [4] + list(range(0, 4)) + list(range(5, 16))
     state.chance_pos = 0
-    engine = Engine(state, rng=SeqRng([1, 2]))
+    engine = Engine(state, rng=SeqRng([3]))
     engine.roll("张三")
     assert state.players[0].position == 16
     assert state.pending is not None
@@ -256,7 +254,7 @@ def test_nearest_railroad_from_chance() -> None:
 
 def test_end_turn_switches_player() -> None:
     state = make_state()
-    engine = Engine(state, rng=SeqRng([1, 2]))
+    engine = Engine(state, rng=SeqRng([3]))
     engine.roll("张三")
     if state.pending is not None:
         engine.decline("张三")
@@ -267,7 +265,7 @@ def test_end_turn_switches_player() -> None:
 
 def test_round_limit_finishes_by_assets() -> None:
     state = make_state()
-    engine = Engine(state, rng=FixedRng(1), max_rounds=1)
+    engine = Engine(state, rng=FixedRng(2), max_rounds=1)
     engine.roll("张三")
     engine.end_turn("张三")
     assert state.phase == PHASE_PLAYING

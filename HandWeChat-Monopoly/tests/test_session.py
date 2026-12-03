@@ -124,7 +124,7 @@ def test_parse_command() -> None:
 
 
 def test_one_char_flow(tmp_path: Path) -> None:
-    session, _ = make_session(tmp_path, rng=SeqRng([1, 2]))
+    session, _ = make_session(tmp_path, rng=SeqRng([3]))
     decision = session.on_offer(make_offer("开始大富翁", "张三"))
     assert decision.state == "lobby"
     decision = session.on_offer(make_offer("加", "李四"))
@@ -258,7 +258,7 @@ def test_resume_with_keyword(tmp_path: Path) -> None:
 
 
 def test_buy_and_pay_rent(tmp_path: Path) -> None:
-    session, _ = make_session(tmp_path, rng=SeqRng([1, 2, 1, 2]))
+    session, _ = make_session(tmp_path, rng=SeqRng([3, 3]))
     session.on_offer(make_offer("开始大富翁", "张三"))
     session.on_offer(make_offer("加入", "李四"))
     session.on_offer(make_offer("开始游戏", "张三"))
@@ -321,7 +321,7 @@ def test_roll_into_pending_buy_sends_board(tmp_path: Path, monkeypatch) -> None:
     session = MonopolySession(
         config,
         StateStore(tmp_path / "games.json"),
-        rng=SeqRng([1, 2]),
+        rng=SeqRng([3]),
     )
     client = FakeClient("测试群")
     session.attach(client)
@@ -349,7 +349,7 @@ def test_action_without_game_hints_open(tmp_path: Path) -> None:
 
 
 def test_prompt_mentions_current_player(tmp_path: Path) -> None:
-    session, _ = make_session(tmp_path, rng=SeqRng([1, 2]))
+    session, _ = make_session(tmp_path, rng=SeqRng([3]))
     session.config.mention_players = True
     session.on_offer(make_offer("开始大富翁", "张三"))
     session.on_offer(make_offer("加", "李四"))
@@ -367,7 +367,7 @@ def test_one_char_cancel_lobby(tmp_path: Path) -> None:
 
 
 def test_one_char_resumes_paused_game(tmp_path: Path) -> None:
-    session, _ = make_session(tmp_path, rng=SeqRng([1, 2]))
+    session, _ = make_session(tmp_path, rng=SeqRng([3]))
     session.on_offer(make_offer("开始大富翁", "张三"))
     session.on_offer(make_offer("加", "李四"))
     session.on_offer(make_offer("开始大富翁", "张三"))
