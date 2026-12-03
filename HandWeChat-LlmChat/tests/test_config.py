@@ -73,6 +73,12 @@ def test_explicit_empty_rules_kept(tmp_path):
     assert config.gateway.rules == ()
 
 
+def test_record_bot_replies_default_and_override(tmp_path):
+    assert config_from_dict(_base(), tmp_path).memory.record_bot_replies is True
+    data = _base(memory={"record_bot_replies": False})
+    assert config_from_dict(data, tmp_path).memory.record_bot_replies is False
+
+
 def test_reply_prefix_default_and_override(tmp_path):
     assert config_from_dict(_base(), tmp_path).reply.prefix == "AI:"
     data = _base(reply={"prefix": ""})

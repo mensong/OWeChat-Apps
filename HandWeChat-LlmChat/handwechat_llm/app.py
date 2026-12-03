@@ -20,6 +20,7 @@ from .trigger import find_bot_mention
 _JOB_RECORD = "record"
 _JOB_REPLY = "reply"
 _JOB_HINT = "hint"
+_JOB_BOT_REPLY = "bot_reply"
 
 
 @dataclass(frozen=True)
@@ -32,6 +33,8 @@ class _Job:
     dispatch_id: str
     offer_id: str
     received_at: str
+    reply_id: str = ""
+    app_id: str = ""
 
 
 class LLMApp:
@@ -62,6 +65,7 @@ class LLMApp:
             on_connected=self._on_connected,
             on_chat_changed=self._on_chat_changed,
             on_send_result=self._on_send_result,
+            on_bot_reply=self._on_bot_reply,
             reconnect_seconds=config.gateway.reconnect_seconds,
             handshake_timeout=config.gateway.handshake_timeout,
             logger=self.logger,
@@ -192,6 +196,67 @@ class LLMApp:
             "聊天切换 chat=%s type=%s", info.chat_title, info.chat_type
         )
 
+    def _on_bot_reply(self, reply) -> None:
+        if not self.config.memory.record_bot_replies:
+            return
+
+        item_app = str(getattr(reply, "item_app", "") or "").strip()
+        source_app = str(getattr(reply, "app_id", "") or "").strip()
+        app_id = item_app or source_app or "unknown"
+        if app_id == self.config.gateway.app_id:
+            return
+
+        chat = normalize_chat_title(
+            str(getattr(reply, "chat_title", "") or "")
+        )
+        if not chat:
+            context = self.client.context
+            chat = (
+                normalize_chat_title(
+                    str(getattr(context, "chat_title", "") or "")
+                )
+                or "default"
+            )
+
+        text = str(getattr(reply, "text", "") or "").strip()
+        images = getattr(reply, "images", ()) or ()
+        if not text and not images:
+            return
+        if text and images:
+            content = f"{text} [图片]"
+        elif images:
+            content = "[图片]"
+        else:
+            content = text
+
+        reply_id = str(getattr(reply, "reply_id", "") or "")
+        self.logger.debug(
+            "记录机器人回复 chat=%s app=%s reply_id=%s 长度=%d 图片=%d",
+            chat,
+            app_id,
+            reply_id,
+            len(text),
+            len(images),
+        )
+        self._enqueue(
+            _Job(
+                kind=_JOB_BOT_REPLY,
+                chat=chat,
+                sender=app_id,
+                content=content,
+                prompt="",
+                dispatch_id="",
+                offer_id="",
+                received_at=str(
+                    getattr(reply, "completed_at", "")
+                    or getattr(reply, "sent_at", "")
+                    or ""
+                ),
+                reply_id=reply_id,
+                app_id=app_id,
+            )
+        )
+
     def _on_send_result(self, result) -> None:
         if not result.final:
             return
@@ -241,6 +306,9 @@ class LLMApp:
                             chat, job.dispatch_id, job.sender, hint, 0
                         )
                     await self._compress_if_needed(memory)
+                elif job.kind == _JOB_BOT_REPLY:
+                    memory = self._record_bot_reply(job)
+                    await self._compress_if_needed(memory)
                 else:
                     await self._process_reply(job)
             except asyncio.CancelledError:
@@ -261,6 +329,19 @@ class LLMApp:
             job.sender,
             ts=job.received_at or None,
             dispatch_id=job.dispatch_id,
+        )
+        self.memory.save(memory)
+        return memory
+
+    def _record_bot_reply(self, job: _Job) -> ChatMemory:
+        memory = self.memory.get(job.chat)
+        if job.reply_id and memory.find_reply(job.reply_id) is not None:
+            return memory
+        memory.add_bot_reply(
+            job.content,
+            job.app_id,
+            ts=job.received_at or None,
+            reply_id=job.reply_id,
         )
         self.memory.save(memory)
         return memory
@@ -314,6 +395,11 @@ class LLMApp:
         system += f"\n\n当前聊天：{job.chat}"
         if memory.summary:
             system += f"\n\n【此前对话摘要】\n{memory.summary}"
+        if self.config.memory.record_bot_replies:
+            system += (
+                "\n\n【注意】聊天记录中以「[机器人:应用ID]」开头的是"
+                "其他机器人的回复，不是你自己的发言。"
+            )
         return [{"role": "system", "content": system}, *memory.render()]
 
     async def _compress_if_needed(self, memory: ChatMemory) -> None:

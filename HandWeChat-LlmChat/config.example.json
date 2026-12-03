@@ -30,6 +30,7 @@
     "compress_batch": 20,
     "summary_max_chars": 1000,
     "persist": true,
+    "record_bot_replies": true,
     "dir": "data/memory"
   },
   "reply": {

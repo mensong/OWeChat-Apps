@@ -68,6 +68,7 @@ class MemoryConfig:
     compress_batch: int = 20
     summary_max_chars: int = 1000
     persist: bool = True
+    record_bot_replies: bool = True
     dir: Path = Path("data/memory")
 
 
@@ -183,6 +184,9 @@ def config_from_dict(
             memory_raw, "summary_max_chars", 1000, minimum=50, maximum=4000
         ),
         persist=_boolean(memory_raw, "persist", True),
+        record_bot_replies=_boolean(
+            memory_raw, "record_bot_replies", True
+        ),
         dir=_directory(memory_raw, "dir", "data/memory", base),
     )
     if memory.keep_recent >= memory.max_messages:

@@ -95,6 +95,50 @@ def test_render_merges_consecutive_users():
     ]
 
 
+def test_render_labels_other_bot_app():
+    memory = ChatMemory(chat="测试群")
+    memory.add_user("你好", "张三", dispatch_id="d1")
+    memory.add_bot_reply(
+        "签到成功",
+        "checkin",
+        ts="2026-11-25T20:00:01+08:00",
+        reply_id="r1",
+    )
+    memory.add_assistant("我是自己的回复")
+    assert memory.render() == [
+        {"role": "user", "content": "张三：你好"},
+        {"role": "assistant", "content": "[机器人:checkin] 签到成功"},
+        {"role": "assistant", "content": "我是自己的回复"},
+    ]
+
+
+def test_find_reply_and_serialization():
+    memory = ChatMemory(chat="测试群")
+    memory.add_bot_reply(
+        "签到成功",
+        "checkin",
+        ts="2026-11-25T20:00:01+08:00",
+        reply_id="r1",
+    )
+    found = memory.find_reply("r1")
+    assert found is not None
+    assert found.app_id == "checkin"
+    assert found.reply_id == "r1"
+    assert memory.find_reply("missing") is None
+
+    restored = ChatMemory.from_dict(memory.to_dict(), "测试群")
+    assert restored.messages[0].app_id == "checkin"
+    assert restored.messages[0].reply_id == "r1"
+
+
+def test_message_from_dict_defaults_bot_fields():
+    message = Message.from_dict({"role": "assistant", "content": "旧回复"})
+    assert message is not None
+    assert message.app_id == ""
+    assert message.reply_id == ""
+    assert message.render() == "旧回复"
+
+
 def test_find_dispatch():
     memory = ChatMemory(chat="测试群")
     memory.add_user("一", "张三", dispatch_id="d1")

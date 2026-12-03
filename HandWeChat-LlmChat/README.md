@@ -6,8 +6,9 @@
 
 ```text
 微信 → HandWeChat → 网关(8100) → 前面的应用先处理
-                               → llm-chat（本应用，最后）→ 记录收到的所有消息
+                               → llm-chat（本应用，最后）→ 记录收到的所有消息和机器人回复
                                                         → 命中 @ 时 consume → 异步调模型 → 网关代发回复
+                               ← bot_reply（其他应用的机器人回复）→ 写入记忆
 ```
 
 - 规则为 `[]`（全匹配）：群聊和单聊、@ 和未 @ 的消息都会询问本应用。
@@ -15,7 +16,7 @@
 - 含 `@饭人休闲传`（可配多个别名）的消息：先记录，再立即 `consume`，模型算完用 `send` 回复。
 - 记忆按聊天分桶，默认上限 100 条；超出后把最旧的对话压缩成摘要，滚动保留。
 - OCR 重复识别的消息由 `confidence < 1.0` 过滤，避免重复记录和回复。
-- **限制**：排在本应用前面、并且已经 `consume` 的消息不会到达本应用，因此不会进入记忆。
+- **限制**：排在本应用前面、并且已经 `consume` 的消息不会到达本应用，因此不会进入记忆；但其他应用的机器人回复会在发送成功后通过网关 `bot_reply` 广播，本应用会写入记忆。
 
 ## 前置条件
 
@@ -52,13 +53,18 @@
 
 ## 二、安装
 
+**本应用需要包含 `BotReply` 的网关 SDK（2026.12.3 或更新）。**
+
 ```bash
 python -m venv .venv
 ```
 
 ```bash
-.venv\Scripts\python.exe -m pip install "D:\Work\CodexProjects\HandWeChat\dist\sdk\handwechat_gateway_sdk-2026.11.23-py3-none-any.whl" -r requirements.txt
+.venv\Scripts\python.exe -m pip install --force-reinstall --no-deps "D:\Work\CodexProjects\HandWeChat\dist\sdk\handwechat_gateway_sdk-<version>-py3-none-any.whl"
+.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
+
+已有 `.venv` 时，直接运行 `start.bat` 会自动检测 `BotReply` 并重装最新 wheel；也可以手动执行上面的 `pip install --force-reinstall`。
 
 运行测试需要再装 `requirements-dev.txt`：
 
@@ -92,6 +98,7 @@ python -m venv .venv
 | `memory.compress_batch` | 每次压缩多少条最旧消息，默认 20 |
 | `memory.summary_max_chars` | 摘要长度上限 |
 | `memory.persist` / `memory.dir` | 是否落盘、落盘目录 |
+| `memory.record_bot_replies` | 是否把其他应用的机器人回复写入记忆，默认 `true` |
 | `reply.max_chars` | 单条微信消息的最大字数，超出自动切分 |
 | `reply.error_reply` | 模型失败时的兜底回复，设为空字符串则静默 |
 | `reply.empty_mention_reply` | 只 @ 机器人但没说话时的提示 |
@@ -103,7 +110,7 @@ python -m venv .venv
 ## 四、运行
 
 最简单的方式是双击 `start.bat`。首次运行会自动创建 `.venv`、安装 SDK wheel 和依赖；之后直接启动。
-SDK wheel 会从 `..\HandWeChat\dist\sdk\` 或 `.\wheels\` 查找。
+SDK wheel 会从 `..\HandWeChat\dist\sdk\` 或 `.\wheels\` 查找。已有 `.venv` 时，`start.bat` 会检查 SDK 是否包含 `BotReply`，缺失时自动重装；使用 `start.ps1` 前请先运行一次 `start.bat` 完成升级，或手动安装最新 wheel。
 
 也可以手动执行：
 
@@ -144,6 +151,11 @@ powershell -ExecutionPolicy Bypass -File start.ps1
 - 会话名来自网关推送的上下文；切换会话后约 2 秒内到达的消息可能仍记在上一个
   会话名下（网关 `health_poll_seconds` 默认 2 秒）。彻底解决需要在网关 offer 里
   附带会话名。
+- 其他应用的机器人回复通过网关 `bot_reply` 写入记忆，显示为 `[机器人:app_id] 内容`；
+  本应用自己的回复仍记录未加前缀的原始内容，不重复记录自己的 `bot_reply`。
+- 纯图片回复记为 `[图片]`；文本+图片记为 `文本 [图片]`。
+- `bot_reply` 在上游发送成功后才到达，按到达顺序追加，可能晚于后续用户消息。
+- 如果触发某条机器人回复的用户消息已被前面的应用 `consume`，本应用只会记录机器人回复，不会记录那条用户消息。
 
 ### 回复
 
@@ -163,6 +175,7 @@ powershell -ExecutionPolicy Bypass -File start.ps1
 | 关闭码 4404 | 应用未注册或 `enabled: false` |
 | 完全收不到 offer | 网关条目是否 `enabled`；`rules` 是否被写成了关键词；`groups` 白名单 |
 | 未 @ 的消息没进记忆 | 网关配置里的 `rules` 是否仍是关键词；状态接口 `rules.mode` 应为 `all` |
+| 其他机器人回复没进记忆 | 网关是否为支持 `bot_reply` 的新版本；SDK 是否包含 `BotReply`；`memory.record_bot_replies` 是否为 `true` |
 | 切会话后消息记到旧会话 | 网关 `health_poll_seconds` 的轮询窗口；可调小，或让网关在 offer 里附带会话名 |
 | 模型返回 401 | `llm.api_key` 未填或无效 |
 | 机器人不回复 @ 消息 | 消息是否被前面应用 consume；看日志是否有 `模型调用失败` 或 `回复发送失败` |

@@ -31,6 +31,8 @@ class Message:
     sender: str = ""
     ts: str = ""
     dispatch_id: str = ""
+    app_id: str = ""
+    reply_id: str = ""
 
     def to_dict(self) -> dict:
         return {
@@ -39,6 +41,8 @@ class Message:
             "sender": self.sender,
             "ts": self.ts,
             "dispatch_id": self.dispatch_id,
+            "app_id": self.app_id,
+            "reply_id": self.reply_id,
         }
 
     @classmethod
@@ -52,17 +56,23 @@ class Message:
         sender = data.get("sender")
         ts = data.get("ts")
         dispatch_id = data.get("dispatch_id")
+        app_id = data.get("app_id")
+        reply_id = data.get("reply_id")
         return cls(
             role=role,
             content=content,
             sender=sender if isinstance(sender, str) else "",
             ts=ts if isinstance(ts, str) else "",
             dispatch_id=dispatch_id if isinstance(dispatch_id, str) else "",
+            app_id=app_id if isinstance(app_id, str) else "",
+            reply_id=reply_id if isinstance(reply_id, str) else "",
         )
 
     def render(self) -> str:
         if self.role == _ROLE_USER and self.sender:
             return f"{self.sender}：{self.content}"
+        if self.role == _ROLE_ASSISTANT and self.app_id:
+            return f"[机器人:{self.app_id}] {self.content}"
         return self.content
 
 
@@ -93,6 +103,31 @@ class ChatMemory:
         self.messages.append(
             Message(role=_ROLE_ASSISTANT, content=content, ts=ts or _now_iso())
         )
+
+    def add_bot_reply(
+        self,
+        content: str,
+        app_id: str,
+        ts: str | None = None,
+        reply_id: str = "",
+    ) -> None:
+        self.messages.append(
+            Message(
+                role=_ROLE_ASSISTANT,
+                content=content,
+                ts=ts or _now_iso(),
+                app_id=app_id or "",
+                reply_id=reply_id or "",
+            )
+        )
+
+    def find_reply(self, reply_id: str) -> Message | None:
+        if not reply_id:
+            return None
+        for message in reversed(self.messages):
+            if message.reply_id == reply_id:
+                return message
+        return None
 
     def find_dispatch(self, dispatch_id: str) -> Message | None:
         if not dispatch_id:
