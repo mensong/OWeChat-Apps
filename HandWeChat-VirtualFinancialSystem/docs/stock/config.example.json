@@ -1,0 +1,22 @@
+{
+  "gateway_url": "ws://127.0.0.1:8100/api/v1/gateway/ws/app",
+  "app_id": "stock-game",
+  "app_token": "",
+  "app_token_env": "STOCK_GAME_TOKEN",
+  "database_url": "http://127.0.0.1:8101",
+  "database_token": "stock-game-token",
+  "database_token_env": "STOCK_GAME_DB_TOKEN",
+  "database_timeout_seconds": 1.5,
+  "welcome_coins": 1000,
+  "company_register_fee_coins": 500,
+  "company_cash_from_fee_coins": 300,
+  "season_days": 7,
+  "max_trades_per_day": 50,
+  "max_trade_amount_coins": 5000,
+  "universe_path": "universe.json",
+  "tick_seconds": 5.0,
+  "settle_interval_seconds": 60.0,
+  "log_file": "data/logs/stock_game.log",
+  "log_level": "INFO",
+  "reconnect_seconds": 3.0
+}

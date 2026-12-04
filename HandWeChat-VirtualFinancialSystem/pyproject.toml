@@ -1,0 +1,8 @@
+[project]
+name = "stock-game"
+version = "0.1.0"
+description = "HandWeChat simulated stock market and virtual companies"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+testpaths = ["stock_game/tests"]
