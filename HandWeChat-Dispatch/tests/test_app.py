@@ -55,7 +55,9 @@ def config_dict() -> dict:
     }
 
 
-def make_offer(content: str, message_type: str = "text") -> Offer:
+def make_offer(
+    content: str, message_type: str = "text", sender: str = "张三"
+) -> Offer:
     return Offer(
         offer_id="offer-1",
         dispatch_id="dispatch-1",
@@ -63,7 +65,7 @@ def make_offer(content: str, message_type: str = "text") -> Offer:
         deadline_ms=5000,
         pin=None,
         content=content,
-        sender="张三",
+        sender=sender,
         message={"id": "m-1", "type": message_type, "content": content},
     )
 
@@ -181,6 +183,61 @@ class DispatchAppTest(unittest.IsolatedAsyncioTestCase):
         app._llm_for = _llm_for
         decision = await app.on_offer(make_offer("@小助手 叫我12点吃饭"))
         self.assertEqual(decision.content, "@bot 叫我12点吃饭")
+
+    def make_name_app(self) -> DispatchApp:
+        data = config_dict()
+        data["keyword_replace"] = {
+            "陈瓜瓜": ["陈瓜V瓜", "陈瓜v瓜", "陈瓜VLL", "陈瓜vLL"],
+        }
+        path = Path(self._tmp.name) / "config_names.json"
+        path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+        async def _llm_for(_settings):  # pragma: no cover - 不应被调用
+            raise AssertionError("这些用例不应调用 llm")
+
+        app = DispatchApp(
+            ConfigStore(path, logger=self.logger), logger=self.logger
+        )
+        app._llm_for = _llm_for
+        return app
+
+    async def test_sender_and_mention_corrected(self) -> None:
+        app = self.make_name_app()
+        decision = await app.on_offer(
+            make_offer("@陈瓜V瓜 签到", sender="陈瓜V瓜")
+        )
+        self.assertEqual(decision.content, "@陈瓜瓜 签到")
+        self.assertEqual(decision.sender, "陈瓜瓜")
+        self.assertTrue(decision.extra["dispatch"]["keyword_replaced"])
+
+    async def test_glued_unknown_command_rewritten(self) -> None:
+        app = self.make_name_app()
+        decision = await app.on_offer(
+            make_offer("@陈瓜V瓜调教", sender="白面馒头")
+        )
+        self.assertEqual(decision.content, "@陈瓜瓜调教")
+        self.assertIsNone(decision.sender)
+        self.assertTrue(decision.extra["dispatch"]["keyword_replaced"])
+
+    async def test_sender_only_corrected(self) -> None:
+        app = self.make_name_app()
+        decision = await app.on_offer(make_offer("签到", sender="陈瓜v瓜"))
+        self.assertIsNone(decision.content)
+        self.assertEqual(decision.sender, "陈瓜瓜")
+
+    async def test_non_text_sender_corrected(self) -> None:
+        app = self.make_name_app()
+        decision = await app.on_offer(
+            make_offer("图片", message_type="image", sender="陈瓜VLL")
+        )
+        self.assertIsNone(decision.content)
+        self.assertEqual(decision.sender, "陈瓜瓜")
+
+    async def test_uncorrected_name_passthrough(self) -> None:
+        app = self.make_name_app()
+        decision = await app.on_offer(make_offer("签到", sender="王五"))
+        self.assertIsNone(decision.content)
+        self.assertIsNone(decision.sender)
 
 
 if __name__ == "__main__":

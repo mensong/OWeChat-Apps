@@ -9,6 +9,9 @@
 		"饭人休闲传"
 	],
 	"canonical_mention": "@bot",
+	"keyword_replace": {
+		"陈瓜瓜": ["陈瓜V瓜", "陈瓜v瓜", "陈瓜VLL", "陈瓜vLL"]
+	},
 	"mention": {
 		"position": [
 			"prefix",

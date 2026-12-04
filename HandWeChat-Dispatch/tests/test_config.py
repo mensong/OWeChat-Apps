@@ -53,6 +53,21 @@ class LoadConfigTest(unittest.TestCase):
                 config.normalizer.normalize("signin").content, "签到"
             )
 
+    def test_names_corrections(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.json"
+            data = config_dict()
+            data["keyword_replace"] = {"陈瓜瓜": ["陈瓜V瓜"]}
+            write_config(path, data)
+            config = load_config(path)
+            self.assertEqual(
+                config.normalizer.normalize("@陈瓜V瓜 签到").content,
+                "@陈瓜瓜 签到",
+            )
+            self.assertEqual(
+                config.normalizer.replace_keywords("陈瓜V瓜"), "陈瓜瓜"
+            )
+
     def test_default_gateway_values(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "config.json"

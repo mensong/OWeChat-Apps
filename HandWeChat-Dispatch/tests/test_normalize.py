@@ -369,6 +369,74 @@ class NormalizeGlyphConfusionsTest(unittest.TestCase):
                     make_normalizer(normalize={"glyph_confusions": value})
 
 
+class KeywordReplaceTest(unittest.TestCase):
+    def make(self, **overrides) -> Normalizer:
+        return make_normalizer(
+            keyword_replace={
+                "陈瓜瓜": ["陈瓜V瓜", "陈瓜v瓜", "陈瓜VLL", "陈瓜vLL"],
+            },
+            **overrides,
+        )
+
+    def test_prefix_mention(self) -> None:
+        result = self.make().normalize("@陈瓜V瓜 签到")
+        self.assertEqual(result.content, "@陈瓜瓜 签到")
+        self.assertTrue(result.changed)
+        self.assertTrue(result.keyword_replaced)
+
+    def test_suffix_mention(self) -> None:
+        result = self.make().normalize("签到@陈瓜v瓜")
+        self.assertEqual(result.content, "@陈瓜瓜 签到")
+        self.assertTrue(result.keyword_replaced)
+
+    def test_no_space_mention(self) -> None:
+        result = self.make().normalize("@陈瓜VLL签到")
+        self.assertEqual(result.content, "@陈瓜瓜 签到")
+
+    def test_glued_unknown_command(self) -> None:
+        result = self.make().normalize("@陈瓜V瓜调教")
+        self.assertEqual(result.content, "@陈瓜瓜调教")
+        self.assertTrue(result.changed)
+
+    def test_glued_unknown_command_lower(self) -> None:
+        result = self.make().normalize("@陈瓜v瓜调教")
+        self.assertEqual(result.content, "@陈瓜瓜调教")
+
+    def test_fullwidth_variant(self) -> None:
+        result = self.make().normalize("@陈瓜Ｖ瓜 签到")
+        self.assertEqual(result.content, "@陈瓜瓜 签到")
+
+    def test_mention_only(self) -> None:
+        result = self.make().normalize("@陈瓜vLL")
+        self.assertEqual(result.content, "@陈瓜瓜")
+        self.assertTrue(result.changed)
+
+    def test_unknown_command_keeps_text(self) -> None:
+        result = self.make().normalize("@陈瓜V瓜 今天天气不错")
+        self.assertEqual(result.content, "@陈瓜瓜 今天天气不错")
+        self.assertEqual(result.reason, "command-unknown")
+
+    def test_plain_text_replaced(self) -> None:
+        result = self.make().normalize("陈瓜V瓜 今天天气不错")
+        self.assertEqual(result.content, "陈瓜瓜 今天天气不错")
+        self.assertTrue(result.changed)
+
+    def test_all_occurrences_replaced(self) -> None:
+        result = self.make().normalize("陈瓜V瓜和陈瓜v瓜")
+        self.assertEqual(result.content, "陈瓜瓜和陈瓜瓜")
+
+    def test_unknown_name_untouched(self) -> None:
+        result = self.make().normalize("@王五 签到")
+        self.assertEqual(result.content, "@王五 签到")
+        self.assertFalse(result.keyword_replaced)
+
+    def test_replace_keywords(self) -> None:
+        normalizer = self.make()
+        self.assertEqual(normalizer.replace_keywords("陈瓜V瓜"), "陈瓜瓜")
+        self.assertEqual(normalizer.replace_keywords("王五"), "王五")
+        self.assertEqual(normalizer.replace_keywords(""), "")
+
+
 class NormalizerConfigTest(unittest.TestCase):
     def test_alias_collision_raises(self) -> None:
         with self.assertRaises(ConfigError):
@@ -404,6 +472,40 @@ class NormalizerConfigTest(unittest.TestCase):
     def test_invalid_no_space_split_raises(self) -> None:
         with self.assertRaises(ConfigError):
             make_normalizer(mention={"no_space_split": "always"})
+
+    def test_keyword_replace_conflict_raises(self) -> None:
+        with self.assertRaises(ConfigError):
+            make_normalizer(
+                keyword_replace={
+                    "陈瓜瓜": ["陈瓜V瓜"],
+                    "李四": ["陈瓜v瓜"],
+                }
+            )
+
+    def test_keyword_variant_equals_canonical_raises(self) -> None:
+        with self.assertRaises(ConfigError):
+            make_normalizer(keyword_replace={"陈瓜瓜": ["陈瓜瓜"]})
+
+    def test_keyword_fullwidth_conflict_raises(self) -> None:
+        with self.assertRaises(ConfigError):
+            make_normalizer(
+                keyword_replace={
+                    "陈瓜瓜": ["陈瓜V瓜"],
+                    "李四": ["陈瓜Ｖ瓜"],
+                }
+            )
+
+    def test_keyword_variant_inside_canonical_raises(self) -> None:
+        with self.assertRaises(ConfigError):
+            make_normalizer(keyword_replace={"陈瓜瓜": ["陈瓜"]})
+
+    def test_keyword_replace_non_list_raises(self) -> None:
+        with self.assertRaises(ConfigError):
+            make_normalizer(keyword_replace={"陈瓜瓜": 1})
+
+    def test_empty_keyword_variant_raises(self) -> None:
+        with self.assertRaises(ConfigError):
+            make_normalizer(keyword_replace={"陈瓜瓜": [""]})
 
 
 if __name__ == "__main__":

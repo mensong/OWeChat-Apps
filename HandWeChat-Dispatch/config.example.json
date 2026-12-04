@@ -7,6 +7,7 @@
   },
   "bot_names": ["小助手", "机器人小助手"],
   "canonical_mention": "@bot",
+  "keyword_replace": {},
   "mention": {
     "position": ["prefix", "suffix"],
     "any_name": true,

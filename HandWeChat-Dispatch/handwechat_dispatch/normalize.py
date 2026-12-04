@@ -12,7 +12,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import re
 import unicodedata
 from typing import Optional
@@ -32,6 +32,7 @@ _CONFIG_FIELDS = {
     "bot_names",
     "canonical_mention",
     "mention",
+    "keyword_replace",
     "normalize",
     "commands",
     "regex_aliases",
@@ -56,6 +57,7 @@ class NormalizeOptions:
     strip_trailing_punctuation: bool = True
     ocr_confusions: tuple[tuple[str, tuple[str, ...]], ...] = ()
     glyph_confusions: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    keyword_replace: tuple[tuple[str, tuple[str, ...]], ...] = ()
     max_variants: int = 64
 
     def prepare(self, text: str) -> str:
@@ -159,6 +161,7 @@ class NormalizeResult:
     mention: Optional[str] = None
     addressed: bool = False
     addressed_to_bot: bool = False
+    keyword_replaced: bool = False
 
     def to_extra(self) -> dict:
         raw = self.raw
@@ -174,6 +177,8 @@ class NormalizeResult:
             "addressed_to_bot": self.addressed_to_bot,
             "reason": self.reason,
         }
+        if self.keyword_replaced:
+            payload["keyword_replaced"] = True
         if truncated:
             payload["raw_truncated"] = True
         return payload
@@ -202,6 +207,24 @@ class Normalizer:
         self._rules = tuple(commands)
         self._warnings: list[str] = []
         self._glyph_lookup = dict(options.glyph_confusions)
+        self._keyword_map: dict[str, str] = {}
+        for canonical, variants in options.keyword_replace:
+            for variant in variants:
+                key = _keyword_key(
+                    variant, options.fullwidth_to_halfwidth
+                )
+                self._keyword_map.setdefault(key, canonical)
+        ordered = sorted(
+            self._keyword_map, key=lambda item: (-len(item), item)
+        )
+        self._keyword_re = (
+            re.compile(
+                "|".join(re.escape(item) for item in ordered),
+                re.IGNORECASE,
+            )
+            if ordered
+            else None
+        )
         self._lookup: dict[str, tuple[CommandRule, str]] = {}
         for rule in commands:
             self._register(rule.canonical, rule, rule.canonical)
@@ -303,6 +326,11 @@ class Normalizer:
             glyph_confusions=glyph_confusions,
             max_variants=glyph_max_variants,
         )
+        keyword_replace = _parse_keyword_replace(
+            options, data.get("keyword_replace")
+        )
+        if keyword_replace:
+            options = replace(options, keyword_replace=keyword_replace)
 
         mention_raw = _require_object(data.get("mention"), "mention")
         _check_unknown(
@@ -443,14 +471,37 @@ class Normalizer:
 
         return cls(options, mention, commands, tuple(regex_aliases))
 
+    def replace_keywords(self, text: str) -> str:
+        """按 ``keyword_replace`` 全局替换 OCR 误读片段。"""
+
+        if self._keyword_re is None or not text:
+            return text
+        target = (
+            unicodedata.normalize("NFKC", text)
+            if self.options.fullwidth_to_halfwidth
+            else text
+        )
+        replaced = self._keyword_re.sub(self._replace_keyword, target)
+        return replaced if replaced != target else text
+
+    def _replace_keyword(self, match: re.Match[str]) -> str:
+        canonical = self._keyword_map.get(match.group(0).casefold())
+        return canonical if canonical is not None else match.group(0)
+
     def normalize(self, text: str) -> NormalizeResult:
         """归一一条消息内容；无法识别时返回无改动结果。"""
 
         raw = text or ""
-        cleaned = self.options.prepare(raw)
+        replaced = self.replace_keywords(raw)
+        keyword_replaced = replaced != raw
+        cleaned = self.options.prepare(replaced)
         if not cleaned:
             return NormalizeResult(
-                raw=raw, content=raw, changed=False, reason="empty"
+                raw=raw,
+                content=replaced,
+                changed=keyword_replaced,
+                reason="empty",
+                keyword_replaced=keyword_replaced,
             )
 
         found = self._parse_mention(cleaned)
@@ -459,20 +510,22 @@ class Normalizer:
             if rule is None:
                 return NormalizeResult(
                     raw=raw,
-                    content=raw,
-                    changed=False,
+                    content=replaced,
+                    changed=keyword_replaced,
                     body=cleaned,
                     reason="no-match",
+                    keyword_replaced=keyword_replaced,
                 )
             if rule.require_bot_mention:
                 return NormalizeResult(
                     raw=raw,
-                    content=raw,
-                    changed=False,
+                    content=replaced,
+                    changed=keyword_replaced,
                     body=cleaned,
                     reason="require-mention",
                     command=rule.canonical,
                     alias=alias,
+                    keyword_replaced=keyword_replaced,
                 )
             content = rule.canonical
             return NormalizeResult(
@@ -483,6 +536,7 @@ class Normalizer:
                 reason="command",
                 command=rule.canonical,
                 alias=alias,
+                keyword_replaced=keyword_replaced,
             )
 
         if not found.rest:
@@ -496,14 +550,16 @@ class Normalizer:
                     mention=found.name,
                     addressed=True,
                     addressed_to_bot=True,
+                    keyword_replaced=keyword_replaced,
                 )
             return NormalizeResult(
                 raw=raw,
-                content=raw,
-                changed=False,
+                content=replaced,
+                changed=keyword_replaced,
                 reason="mention-only",
                 mention=found.name,
                 addressed=True,
+                keyword_replaced=keyword_replaced,
             )
 
         rule, alias = self._match_command(found.rest)
@@ -519,28 +575,31 @@ class Normalizer:
                     mention=found.name,
                     addressed=True,
                     addressed_to_bot=True,
+                    keyword_replaced=keyword_replaced,
                 )
             return NormalizeResult(
                 raw=raw,
-                content=raw,
-                changed=False,
+                content=replaced,
+                changed=keyword_replaced,
                 body=found.rest,
                 reason="command-unknown",
                 mention=found.name,
                 addressed=True,
+                keyword_replaced=keyword_replaced,
             )
 
         if rule.require_bot_mention and not found.is_bot:
             return NormalizeResult(
                 raw=raw,
-                content=raw,
-                changed=False,
+                content=replaced,
+                changed=keyword_replaced,
                 body=found.rest,
                 reason="require-bot-mention",
                 command=rule.canonical,
                 alias=alias,
                 mention=found.name,
                 addressed=True,
+                keyword_replaced=keyword_replaced,
             )
 
         content = f"@{found.display} {rule.canonical}"
@@ -555,6 +614,7 @@ class Normalizer:
             mention=found.name,
             addressed=True,
             addressed_to_bot=found.is_bot,
+            keyword_replaced=keyword_replaced,
         )
 
     def _register(self, alias: str, rule: CommandRule, alias_text: str) -> None:
@@ -793,6 +853,68 @@ def _as_confusions(value, field: str) -> tuple[tuple[str, tuple[str, ...]], ...]
             raise ConfigError(f"{field}.{source_text} 不能为空")
         confusions.append((source_text, cleaned))
     return tuple(confusions)
+
+
+def _keyword_key(value: str, fullwidth: bool) -> str:
+    if fullwidth:
+        value = unicodedata.normalize("NFKC", value)
+    return value.casefold()
+
+
+def _parse_keyword_replace(
+    options: NormalizeOptions, value
+) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """解析 ``keyword_replace``：正确写法 -> OCR 误读变体列表。"""
+
+    if value is None:
+        return ()
+    if not isinstance(value, dict):
+        raise ConfigError("keyword_replace 必须是对象")
+
+    fullwidth = options.fullwidth_to_halfwidth
+    owners: dict[str, str] = {}
+    replacements: list[tuple[str, tuple[str, ...]]] = []
+    for canonical_raw, variants_raw in value.items():
+        canonical = str(canonical_raw).strip()
+        if not canonical:
+            raise ConfigError("keyword_replace 的正确名不能为空")
+        canonical_key = _keyword_key(canonical, fullwidth)
+        _claim_keyword(owners, canonical_key, canonical)
+        if not isinstance(variants_raw, list) or not all(
+            isinstance(item, str) for item in variants_raw
+        ):
+            raise ConfigError(
+                f"keyword_replace.{canonical} 必须是字符串数组"
+            )
+        variants: list[str] = []
+        for variant_raw in variants_raw:
+            variant = variant_raw.strip()
+            if not variant:
+                raise ConfigError(
+                    f"keyword_replace.{canonical} 的变体不能为空"
+                )
+            variant_key = _keyword_key(variant, fullwidth)
+            if variant_key == canonical_key:
+                raise ConfigError(
+                    f"keyword_replace.{canonical} 的变体不能与正确名相同"
+                )
+            if variant_key in canonical_key:
+                raise ConfigError(
+                    f"keyword_replace.{canonical} 的变体不能是正确名的一部分"
+                )
+            _claim_keyword(owners, variant_key, canonical)
+            variants.append(variant)
+        replacements.append((canonical, tuple(variants)))
+    return tuple(replacements)
+
+
+def _claim_keyword(owners: dict[str, str], key: str, canonical: str) -> None:
+    existing = owners.get(key)
+    if existing is not None and existing != canonical:
+        raise ConfigError(
+            f"keyword_replace 中 {key!r} 同时映射到 {existing!r} 和 {canonical!r}"
+        )
+    owners[key] = canonical
 
 
 def _parse_glyph_options(

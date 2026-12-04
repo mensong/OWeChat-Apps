@@ -37,6 +37,9 @@ class DispatchApp:
 
     async def on_offer(self, offer: Offer) -> Decision:
         config = self.store.current()
+        sender = config.normalizer.replace_keywords(offer.sender)
+        if sender != offer.sender:
+            sender = sender.strip()
         message_type = offer.message.get("type")
         if (
             config.skip_non_text
@@ -44,6 +47,8 @@ class DispatchApp:
             and message_type
             and message_type != "text"
         ):
+            if sender != offer.sender:
+                return self._rewrite(config, offer, None, {}, sender=sender)
             return Decision.rewrite()
 
         result = config.normalizer.normalize(offer.content)
@@ -57,10 +62,12 @@ class DispatchApp:
                 config.normalizer.mention.canonical_text,
                 llm_result.content,
             )
-            return self._rewrite(config, offer, content, extra)
-        if not result.changed:
+            return self._rewrite(config, offer, content, extra, sender=sender)
+        if not result.changed and sender == offer.sender:
             return Decision.rewrite()
-        return self._rewrite(config, offer, result.content, result.to_extra())
+        content = result.content if result.changed else None
+        extra = result.to_extra() if result.changed else {}
+        return self._rewrite(config, offer, content, extra, sender=sender)
 
     async def _try_llm(
         self, config: DispatchConfig, result: NormalizeResult
@@ -95,19 +102,29 @@ class DispatchApp:
         self,
         config: DispatchConfig,
         offer: Offer,
-        content: str,
+        content: Optional[str],
         extra: dict,
+        sender: Optional[str] = None,
     ) -> Decision:
-        payload = {"dispatch": extra} if config.emit_extra else None
+        payload = {"dispatch": extra} if config.emit_extra and extra else None
         response = None
-        if config.append_notice and content != offer.content:
+        if (
+            config.append_notice
+            and content is not None
+            and content != offer.content
+        ):
             response = [ResponseItem.keep(item.id) for item in offer.response]
             response.append(ResponseItem.new(text=f"已归一：{content}"))
 
+        new_sender = (
+            sender if sender is not None and sender != offer.sender else None
+        )
+        if new_sender is not None:
+            self.logger.info("发送者纠正 %r -> %r", offer.sender, new_sender)
         self.logger.info(
             "归一 %r -> %r（reason=%s command=%s mention=%s bot=%s llm=%s）",
             offer.content,
-            content,
+            content if content is not None else offer.content,
             extra.get("reason"),
             extra.get("command"),
             extra.get("mention"),
@@ -116,6 +133,7 @@ class DispatchApp:
         )
         return Decision.rewrite(
             content=content,
+            sender=new_sender,
             extra=payload,
             response=response,
         )

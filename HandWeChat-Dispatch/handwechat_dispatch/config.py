@@ -21,6 +21,7 @@ _CONFIG_FIELDS = {
     "bot_names",
     "canonical_mention",
     "mention",
+    "keyword_replace",
     "normalize",
     "commands",
     "regex_aliases",

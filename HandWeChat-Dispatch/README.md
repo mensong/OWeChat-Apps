@@ -56,6 +56,25 @@ copy config.example.json config.json
 
 只有 `bot_names` 和 `canonical_mention` 里的名字会改写成 `@bot`；其他 `@用户名` 保留原名字。
 
+### OCR 关键字替换
+
+OCR 偶尔会读错名字或词，例如 `陈瓜瓜` 被识别成 `陈瓜V瓜`。用 `keyword_replace`
+把 OCR 变体全局替换成正确写法：
+
+```json
+"keyword_replace": {
+  "陈瓜瓜": ["陈瓜V瓜", "陈瓜v瓜", "陈瓜VLL", "陈瓜vLL"]
+}
+```
+
+- 对整条消息内容和 `offer.sender` 做一次替换，`@陈瓜V瓜调教` -> `@陈瓜瓜调教`，
+  即使 Dispatch 不认识 `调教` 也能纠正；
+- 大小写不敏感，多个变体最长优先，一次扫描完成，不会连锁替换；
+- 是全局替换：正文里出现该片段也会被替换，所以变体要写完整，不要配置过短的片段；
+- 变体与正确名相同、变体是正确名的一部分，或同一变体映射到两个正确名时，
+  启动或热加载直接报错；
+- 发生替换时 `extra.dispatch.keyword_replaced` 为 `true`。
+
 ### mention
 
 | 字段 | 默认 | 说明 |
@@ -306,7 +325,7 @@ LLM 改写时 `reason` 为 `llm`，并额外带 `llm` 字段：`command` / `conf
 
 ## 热加载
 
-`commands`、`bot_names`、`canonical_mention`、`mention`、`normalize`、`llm`、
+`commands`、`bot_names`、`canonical_mention`、`keyword_replace`、`mention`、`normalize`、`llm`、
 `emit_extra`、`append_notice`、`skip_non_text` 修改后自动生效，不需要重启。
 
 `gateway` 下的连接参数（`url` / `app_id` / `token` / `reconnect_seconds`）需要重启进程。
