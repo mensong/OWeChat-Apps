@@ -1,0 +1,49 @@
+{
+  "host": "127.0.0.1",
+  "port": 8102,
+  "db_path": "data/memory.db",
+  "log_dir": "data/logs",
+  "log_file": "memory.log",
+  "level": "INFO",
+  "apps": [
+    {
+      "id": "dispatch",
+      "token": "change-me-dispatch",
+      "scopes": ["read", "write"]
+    },
+    {
+      "id": "llm-chat",
+      "token": "change-me-llm-chat",
+      "scopes": ["read"]
+    },
+    {
+      "id": "admin",
+      "token": "change-me-admin",
+      "scopes": ["read", "write", "admin"]
+    }
+  ],
+  "llm": {
+    "base_url": "http://work2.asdfjkl.cc:8080",
+    "chat_path": "/v1/chat/completions",
+    "api_key": "",
+    "model": "Qwen3.6-35B-A3B-Uncensored-HauhauCS-Aggressive-Q4_K_M.gguf",
+    "temperature": 0.2,
+    "max_tokens": 2000,
+    "timeout_seconds": 60,
+    "retries": 1,
+    "retry_backoff_seconds": 1
+  },
+  "compression": {
+    "enabled": true,
+    "max_messages": 100,
+    "keep_recent": 80,
+    "compress_batch": 20,
+    "max_context_chars": 6000,
+    "hard_max_messages": 300,
+    "summary_max_chars": 1000,
+    "quiet_seconds": 60,
+    "tick_seconds": 60,
+    "retry_seconds": 300,
+    "max_rounds": 3
+  }
+}

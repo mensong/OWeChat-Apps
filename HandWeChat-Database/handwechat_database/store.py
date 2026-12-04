@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Optional
 
 from .config import DEFAULT_SETTINGS
-from .errors import Conflict
+from .errors import Conflict, StockError
 from .models import DivorceRequest, Player, Proposal, RedPacket
 from .util import fmt_iso, parse_iso, round2
 
@@ -25,7 +25,8 @@ _PLAYER_COLS = ("group_key, name, coins, charm, charm_anchor, master, enslaved_a
                 "is_phantom, created_at, last_seen_at, last_signin_date, signin_streak, "
                 "last_work_at, last_rebel_at, last_interact_at, last_ransom_at, "
                 "total_charm_gained, total_gift_spent, total_gift_charm, "
-                "spouse, married_at, last_job_at, last_rob_at, marriage_paid")
+                "spouse, married_at, last_job_at, last_rob_at, marriage_paid, "
+                "coin_cents")
 
 _SCHEMA_TABLES = """
 CREATE TABLE IF NOT EXISTS players (
@@ -53,6 +54,7 @@ CREATE TABLE IF NOT EXISTS players (
   last_job_at        TEXT,
   last_rob_at        TEXT,
   marriage_paid      INTEGER NOT NULL DEFAULT 0,
+  coin_cents         INTEGER NOT NULL DEFAULT 0,
   updated_at         TEXT,
   PRIMARY KEY (group_key, name)
 );
@@ -163,6 +165,94 @@ CREATE TABLE IF NOT EXISTS red_packet_grabs (
   ts        TEXT    NOT NULL,
   PRIMARY KEY (packet_id, name)
 );
+
+CREATE TABLE IF NOT EXISTS stock_positions (
+  group_key TEXT    NOT NULL,
+  name      TEXT    NOT NULL,
+  code      TEXT    NOT NULL,
+  qty       INTEGER NOT NULL DEFAULT 0,
+  cost_cents INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT   NOT NULL,
+  PRIMARY KEY (group_key, name, code)
+);
+
+CREATE TABLE IF NOT EXISTS stock_trades (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  dispatch_id  TEXT,
+  group_key    TEXT    NOT NULL,
+  name         TEXT    NOT NULL,
+  code         TEXT    NOT NULL,
+  side         TEXT    NOT NULL CHECK (side IN ('buy', 'sell')),
+  qty          INTEGER NOT NULL,
+  price_cents  INTEGER NOT NULL,
+  amount_cents INTEGER NOT NULL,
+  created_at   TEXT    NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS stock_idempotency (
+  key           TEXT PRIMARY KEY,
+  app_id        TEXT NOT NULL,
+  request_hash  TEXT NOT NULL,
+  response_json TEXT NOT NULL,
+  created_at    TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS stock_rank_snapshots (
+  group_key    TEXT    NOT NULL,
+  name         TEXT    NOT NULL,
+  total_cents  INTEGER NOT NULL,
+  captured_at  TEXT    NOT NULL,
+  PRIMARY KEY (group_key, name)
+);
+
+CREATE TABLE IF NOT EXISTS companies (
+  group_key    TEXT    NOT NULL,
+  code         TEXT    NOT NULL,
+  name         TEXT    NOT NULL,
+  owner        TEXT    NOT NULL,
+  total_shares INTEGER NOT NULL DEFAULT 1000,
+  owner_shares INTEGER NOT NULL DEFAULT 600,
+  float_shares INTEGER NOT NULL DEFAULT 400,
+  cash_cents   INTEGER NOT NULL,
+  price_cents  INTEGER NOT NULL,
+  status       TEXT    NOT NULL DEFAULT 'active'
+                       CHECK (status IN ('active', 'delisted')),
+  created_at   TEXT    NOT NULL,
+  updated_at   TEXT    NOT NULL,
+  PRIMARY KEY (group_key, code)
+);
+
+CREATE TABLE IF NOT EXISTS company_daily_results (
+  group_key         TEXT    NOT NULL,
+  code              TEXT    NOT NULL,
+  date              TEXT    NOT NULL,
+  profit_cents      INTEGER NOT NULL,
+  cash_after_cents  INTEGER NOT NULL,
+  dividend_cents    INTEGER NOT NULL,
+  salary_cents      INTEGER NOT NULL,
+  price_after_cents INTEGER NOT NULL,
+  created_at        TEXT    NOT NULL,
+  PRIMARY KEY (group_key, code, date)
+);
+
+CREATE TABLE IF NOT EXISTS company_shareholders (
+  group_key TEXT    NOT NULL,
+  code      TEXT    NOT NULL,
+  name      TEXT    NOT NULL,
+  shares    INTEGER NOT NULL,
+  updated_at TEXT   NOT NULL,
+  PRIMARY KEY (group_key, code, name)
+);
+
+CREATE TABLE IF NOT EXISTS company_events (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  group_key   TEXT    NOT NULL,
+  code        TEXT    NOT NULL,
+  date        TEXT    NOT NULL,
+  event_type  TEXT    NOT NULL,
+  amount_cents INTEGER NOT NULL,
+  created_at  TEXT    NOT NULL
+);
 """
 
 _SCHEMA_INDEXES = """
@@ -177,6 +267,14 @@ CREATE INDEX IF NOT EXISTS idx_charm_ledger_actor_ts ON charm_ledger(group_key, 
 CREATE INDEX IF NOT EXISTS idx_charm_ledger_idem
   ON charm_ledger(app_id, idempotency_key) WHERE idempotency_key IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_proposals_proposer ON proposals(group_key, proposer);
+CREATE INDEX IF NOT EXISTS idx_stock_trades_group
+  ON stock_trades(group_key, name, created_at);
+CREATE INDEX IF NOT EXISTS idx_stock_trades_code
+  ON stock_trades(group_key, code, created_at);
+CREATE INDEX IF NOT EXISTS idx_companies_owner
+  ON companies(group_key, owner, status);
+CREATE INDEX IF NOT EXISTS idx_company_events_code
+  ON company_events(group_key, code, date);
 """
 
 
@@ -252,6 +350,11 @@ class Store:
         add("coin_ledger", "idempotency_key", "idempotency_key TEXT")
         add("gift_events", "app_id",
             "app_id TEXT NOT NULL DEFAULT 'social-game'")
+        add("players", "coin_cents", "coin_cents INTEGER NOT NULL DEFAULT 0")
+        # 兼容旧库：金币分精度以 coins*100 回填，可重复执行。
+        self._conn.execute(
+            "UPDATE players SET coin_cents = coins * 100 "
+            "WHERE coin_cents IS NULL OR (coin_cents = 0 AND coins > 0)")
 
     def _init_settings(self, settings: dict) -> None:
         _validate_settings({**DEFAULT_SETTINGS, **settings})
@@ -345,18 +448,21 @@ class Store:
     def _player(row) -> Optional[Player]:
         if row is None:
             return None
-        return Player(**{k: row[k] for k in row.keys()})
+        kwargs = {k: row[k] for k in row.keys()}
+        kwargs["coin_cents"] = kwargs.get("coin_cents") or 0
+        return Player(**kwargs)
 
     def _insert_player(self, group: str, name: str, now_iso: str,
                        phantom: int) -> None:
         s = self._settings
         self._conn.execute(
             """INSERT OR IGNORE INTO players
-               (group_key, name, coins, charm, charm_anchor, is_phantom,
-                created_at, last_seen_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (group, name, s["initial_coins"], float(s["charm_base"]), now_iso,
-             phantom, now_iso, now_iso, now_iso),
+               (group_key, name, coins, coin_cents, charm, charm_anchor,
+                is_phantom, created_at, last_seen_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (group, name, s["initial_coins"], int(s["initial_coins"]) * 100,
+             float(s["charm_base"]), now_iso, phantom, now_iso, now_iso,
+             now_iso),
         )
 
     def ensure_player(self, group: str, name: str, now_iso: str,
@@ -365,10 +471,11 @@ class Store:
         with self._lock:
             self._conn.execute(
                 """INSERT OR IGNORE INTO players
-                   (group_key, name, coins, charm, charm_anchor, is_phantom,
-                    created_at, last_seen_at, updated_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                   (group_key, name, coins, coin_cents, charm, charm_anchor,
+                    is_phantom, created_at, last_seen_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (group, name, self._settings["initial_coins"],
+                 int(self._settings["initial_coins"]) * 100,
                  float(self._settings["charm_base"]), now_iso, phantom,
                  now_iso, now_iso, now_iso),
             )
@@ -378,14 +485,15 @@ class Store:
         with self._lock:
             self._conn.execute(
                 """INSERT INTO players
-                   (group_key, name, coins, charm, charm_anchor, is_phantom,
-                    created_at, last_seen_at, updated_at)
-                   VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?)
+                   (group_key, name, coins, coin_cents, charm, charm_anchor,
+                    is_phantom, created_at, last_seen_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
                    ON CONFLICT(group_key, name) DO UPDATE SET
                      last_seen_at = excluded.last_seen_at,
                      is_phantom = 0,
                      updated_at = excluded.updated_at""",
                 (group, name, self._settings["initial_coins"],
+                 int(self._settings["initial_coins"]) * 100,
                  float(self._settings["charm_base"]), now_iso, now_iso, now_iso,
                  now_iso),
             )
@@ -605,8 +713,9 @@ class Store:
                 raise LookupError(f"player not found: {name}")
             delta = value - row["coins"]
             self._conn.execute(
-                "UPDATE players SET coins=?, updated_at=? WHERE group_key=? AND name=?",
-                (value, ts_iso, group, name),
+                "UPDATE players SET coins=?, coin_cents=?, updated_at=? "
+                "WHERE group_key=? AND name=?",
+                (value, value * 100, ts_iso, group, name),
             )
             if delta:
                 self._insert_coin_ledger(
@@ -853,22 +962,68 @@ class Store:
                             "idempotency key reused with different coin amount")
                     return found["balance_after"]
             row = self._conn.execute(
-                "SELECT coins FROM players WHERE group_key=? AND name=?",
+                "SELECT coins, coin_cents FROM players "
+                "WHERE group_key=? AND name=?",
                 (group, name),
             ).fetchone()
             if row is None:
                 raise LookupError(f"player not found: {name}")
-            new_balance = row["coins"] + delta
-            if new_balance < 0:
+            cents = self._cents_of(row)
+            new_cents = cents + delta * 100
+            if new_cents < 0:
                 raise ValueError(f"insufficient coins for {name}")
+            new_balance = new_cents // 100
             self._conn.execute(
-                "UPDATE players SET coins=?, updated_at=? WHERE group_key=? AND name=?",
-                (new_balance, ts_iso, group, name),
+                "UPDATE players SET coins=?, coin_cents=?, updated_at=? "
+                "WHERE group_key=? AND name=?",
+                (new_balance, new_cents, ts_iso, group, name),
             )
             self._insert_coin_ledger(
                 group, ts_iso, name, counterparty, delta, reason, new_balance,
                 app_id, idempotency_key)
         return new_balance
+
+    @staticmethod
+    def _cents_of(row) -> int:
+        cents = row["coin_cents"] if "coin_cents" in row.keys() else None
+        return int(cents) if cents is not None else int(row["coins"]) * 100
+
+    def credit_coin_cents(self, group: str, name: str, delta_cents: int,
+                          reason: str, counterparty: Optional[str],
+                          ts_iso: str, app_id: str,
+                          idempotency_key: Optional[str] = None) -> int:
+        """按分增减金币，返回新的分余额；余额不足时抛 ValueError。"""
+        delta_cents = int(delta_cents)
+        with self.transaction():
+            row = self._conn.execute(
+                "SELECT coins, coin_cents FROM players "
+                "WHERE group_key=? AND name=?",
+                (group, name),
+            ).fetchone()
+            if row is None:
+                raise LookupError(f"player not found: {name}")
+            new_cents = self._cents_of(row) + delta_cents
+            if new_cents < 0:
+                raise StockError("INSUFFICIENT_COINS", "金币不足")
+            new_balance = new_cents // 100
+            self._conn.execute(
+                "UPDATE players SET coins=?, coin_cents=?, updated_at=? "
+                "WHERE group_key=? AND name=?",
+                (new_balance, new_cents, ts_iso, group, name),
+            )
+            amount = self._cents_to_coins(delta_cents)
+            if amount:
+                self._insert_coin_ledger(
+                    group, ts_iso, name, counterparty, amount, reason,
+                    new_balance, app_id, idempotency_key)
+        return new_cents
+
+    @staticmethod
+    def _cents_to_coins(delta_cents: int) -> int:
+        """把分金额换算成整金币流水，向零取整。"""
+        if delta_cents >= 0:
+            return delta_cents // 100
+        return -((-delta_cents) // 100)
 
     def coin_rank(self, group: str, limit: int,
                   active_only: bool = True) -> list[tuple[str, int]]:
@@ -1403,6 +1558,466 @@ class Store:
             ).fetchall()
         return [(r["receiver"], r["s"]) for r in rows]
 
+    # ---------- stock ----------
+
+    def has_coin_ledger_key(self, app_id: str, key: str) -> bool:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT 1 FROM coin_ledger WHERE app_id=? AND idempotency_key=? "
+                "LIMIT 1",
+                (app_id, key),
+            ).fetchone()
+        return row is not None
+
+    def get_stock_idempotent(self, key: str) -> Optional[dict]:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT app_id, request_hash, response_json, created_at "
+                "FROM stock_idempotency WHERE key=?",
+                (key,),
+            ).fetchone()
+        return None if row is None else dict(row)
+
+    def put_stock_idempotent(self, key: str, app_id: str, request_hash: str,
+                             response: dict, ts_iso: str) -> None:
+        with self._lock:
+            self._conn.execute(
+                """INSERT INTO stock_idempotency
+                   (key, app_id, request_hash, response_json, created_at)
+                   VALUES (?, ?, ?, ?, ?)
+                   ON CONFLICT(key) DO NOTHING""",
+                (key, app_id, request_hash,
+                 json.dumps(response, ensure_ascii=False, sort_keys=True),
+                 ts_iso),
+            )
+
+    def get_stock_position(self, group: str, name: str,
+                           code: str) -> Optional[dict]:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT code, qty, cost_cents, updated_at FROM stock_positions "
+                "WHERE group_key=? AND name=? AND code=?",
+                (group, name, code),
+            ).fetchone()
+        return None if row is None else dict(row)
+
+    def list_stock_positions(self, group: str, name: str) -> list[dict]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT code, qty, cost_cents, updated_at FROM stock_positions "
+                "WHERE group_key=? AND name=? AND qty > 0 ORDER BY code",
+                (group, name),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def list_group_stock_accounts(self, group: str) -> list[dict]:
+        with self._lock:
+            players = self._conn.execute(
+                "SELECT name, coins, coin_cents FROM players "
+                "WHERE group_key=? AND is_phantom=0 ORDER BY name",
+                (group,),
+            ).fetchall()
+            positions = self._conn.execute(
+                "SELECT name, code, qty, cost_cents FROM stock_positions "
+                "WHERE group_key=? AND qty > 0 ORDER BY code",
+                (group,),
+            ).fetchall()
+        by_name: dict[str, list[dict]] = {}
+        for row in positions:
+            by_name.setdefault(row["name"], []).append(
+                {"code": row["code"], "qty": row["qty"],
+                 "cost_cents": row["cost_cents"]})
+        return [{
+            "name": p["name"],
+            "coins": p["coins"],
+            "coin_cents": self._cents_of(p),
+            "positions": by_name.get(p["name"], []),
+        } for p in players]
+
+    def count_stock_trades(self, group: str, name: str, date: str) -> int:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT COUNT(*) AS c FROM stock_trades "
+                "WHERE group_key=? AND name=? AND substr(created_at, 1, 10)=?",
+                (group, name, date),
+            ).fetchone()
+        return row["c"]
+
+    def stock_coin_rank_position(self, group: str, cents: int) -> int:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT COUNT(*) AS c FROM players "
+                "WHERE group_key=? AND is_phantom=0 AND coin_cents > ?",
+                (group, cents),
+            ).fetchone()
+        return row["c"] + 1
+
+    def apply_stock_trade(self, group: str, name: str, code: str, side: str,
+                          qty: int, price_cents: int,
+                          dispatch_id: Optional[str], ts_iso: str,
+                          app_id: str,
+                          company_code: Optional[str] = None) -> dict:
+        """单事务内完成成交、持仓与金币变动；返回新余额和持仓。"""
+        with self.transaction():
+            player = self._conn.execute(
+                "SELECT coins, coin_cents FROM players "
+                "WHERE group_key=? AND name=?",
+                (group, name),
+            ).fetchone()
+            if player is None:
+                raise LookupError(f"player not found: {name}")
+            cents = self._cents_of(player)
+            pos = self.get_stock_position(group, name, code)
+            qty0 = pos["qty"] if pos else 0
+            cost0 = pos["cost_cents"] if pos else 0
+            amount = qty * price_cents
+
+            if side == "buy":
+                if cents < amount:
+                    raise StockError("INSUFFICIENT_COINS", "金币不足")
+                if company_code:
+                    company = self._company_row(group, company_code)
+                    if company is None:
+                        raise StockError("UNKNOWN_CODE", "股票不存在")
+                    if company["status"] != "active":
+                        raise StockError("COMPANY_DELISTED", "公司已退市")
+                    if company["float_shares"] < qty:
+                        raise StockError("INSUFFICIENT_FLOAT", "流通股不足")
+                    impact = max(1, int(company["price_cents"]) * 5 // 1000)
+                    self._conn.execute(
+                        "UPDATE companies SET float_shares=float_shares-?, "
+                        "price_cents=price_cents+?, updated_at=? "
+                        "WHERE group_key=? AND code=?",
+                        (qty, impact, ts_iso, group, company_code),
+                    )
+                new_cents = cents - amount
+                new_qty = qty0 + qty
+                new_cost = cost0 + amount
+            elif side == "sell":
+                if qty0 < qty:
+                    raise StockError("INSUFFICIENT_POSITION", "持仓不足")
+                if company_code:
+                    company = self._company_row(group, company_code)
+                    if company is None:
+                        raise StockError("UNKNOWN_CODE", "股票不存在")
+                    if company["status"] != "active":
+                        raise StockError("COMPANY_DELISTED", "公司已退市")
+                    impact = max(1, int(company["price_cents"]) * 5 // 1000)
+                    self._conn.execute(
+                        "UPDATE companies SET float_shares=float_shares+?, "
+                        "price_cents=MAX(1, price_cents-?), updated_at=? "
+                        "WHERE group_key=? AND code=?",
+                        (qty, impact, ts_iso, group, company_code),
+                    )
+                new_cents = cents + amount
+                new_qty = qty0 - qty
+                new_cost = 0 if new_qty == 0 else cost0 * new_qty // qty0
+            else:
+                raise ValueError("side must be buy or sell")
+
+            new_coins = new_cents // 100
+            self._conn.execute(
+                "UPDATE players SET coins=?, coin_cents=?, updated_at=? "
+                "WHERE group_key=? AND name=?",
+                (new_coins, new_cents, ts_iso, group, name),
+            )
+            if new_qty <= 0:
+                self._conn.execute(
+                    "DELETE FROM stock_positions "
+                    "WHERE group_key=? AND name=? AND code=?",
+                    (group, name, code),
+                )
+            else:
+                self._conn.execute(
+                    """INSERT INTO stock_positions
+                       (group_key, name, code, qty, cost_cents, updated_at)
+                       VALUES (?, ?, ?, ?, ?, ?)
+                       ON CONFLICT(group_key, name, code) DO UPDATE SET
+                         qty=excluded.qty,
+                         cost_cents=excluded.cost_cents,
+                         updated_at=excluded.updated_at""",
+                    (group, name, code, new_qty, new_cost, ts_iso),
+                )
+            self._conn.execute(
+                """INSERT INTO stock_trades
+                   (dispatch_id, group_key, name, code, side, qty,
+                    price_cents, amount_cents, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (dispatch_id, group, name, code, side, qty, price_cents,
+                 amount, ts_iso),
+            )
+            self._insert_coin_ledger(
+                group, ts_iso, name, None,
+                -self._cents_to_coins(amount) if side == "buy"
+                else self._cents_to_coins(amount),
+                "stock_buy" if side == "buy" else "stock_sell",
+                new_coins, app_id, None)
+            position = None
+            if new_qty > 0:
+                position = {"code": code, "qty": new_qty,
+                            "cost_cents": new_cost}
+        return {"trade": {"side": side, "qty": qty,
+                          "price_cents": price_cents,
+                          "amount_cents": amount},
+                "player": {"coins": new_coins, "coin_cents": new_cents},
+                "position": position}
+
+    def save_stock_rank_snapshot(self, group: str, rows: list[dict],
+                                 ts_iso: str) -> int:
+        with self.transaction():
+            self._conn.execute(
+                "DELETE FROM stock_rank_snapshots WHERE group_key=?", (group,))
+            for row in rows:
+                self._conn.execute(
+                    """INSERT INTO stock_rank_snapshots
+                       (group_key, name, total_cents, captured_at)
+                       VALUES (?, ?, ?, ?)""",
+                    (group, row["name"], int(row["total_cents"]), ts_iso),
+                )
+        return len(rows)
+
+    def stock_ranks(self, group: str, limit: int) -> list[dict]:
+        with self._lock:
+            rows = self._conn.execute(
+                """SELECT name, total_cents, captured_at
+                   FROM stock_rank_snapshots WHERE group_key=?
+                   ORDER BY total_cents DESC, name ASC LIMIT ?""",
+                (group, limit),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    # ---------- companies ----------
+
+    def _company_row(self, group: str, code: str):
+        return self._conn.execute(
+            "SELECT group_key, code, name, owner, total_shares, owner_shares, "
+            "float_shares, cash_cents, price_cents, status, created_at, "
+            "updated_at FROM companies WHERE group_key=? AND code=?",
+            (group, code),
+        ).fetchone()
+
+    def get_company(self, group: str, code: str) -> Optional[dict]:
+        with self._lock:
+            row = self._company_row(group, code)
+        return None if row is None else dict(row)
+
+    def list_companies(self, group: str, active_only: bool = False) -> list[dict]:
+        where = "group_key=?"
+        if active_only:
+            where += " AND status='active'"
+        with self._lock:
+            rows = self._conn.execute(
+                f"""SELECT group_key, code, name, owner, total_shares,
+                           owner_shares, float_shares, cash_cents, price_cents,
+                           status, created_at, updated_at
+                    FROM companies WHERE {where}
+                    ORDER BY price_cents DESC, code ASC""",
+                (group,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def find_company_by_owner(self, group: str,
+                              owner: str) -> Optional[dict]:
+        with self._lock:
+            row = self._conn.execute(
+                """SELECT group_key, code, name, owner, total_shares,
+                          owner_shares, float_shares, cash_cents, price_cents,
+                          status, created_at, updated_at
+                   FROM companies
+                   WHERE group_key=? AND owner=? AND status='active'
+                   ORDER BY code LIMIT 1""",
+                (group, owner),
+            ).fetchone()
+        return None if row is None else dict(row)
+
+    def next_company_code(self, group: str) -> str:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT code FROM companies WHERE group_key=?", (group,)
+            ).fetchall()
+        highest = 0
+        for row in rows:
+            try:
+                highest = max(highest, int(row["code"][1:]))
+            except (TypeError, ValueError):
+                continue
+        return f"C{highest + 1:04d}"
+
+    def create_company(self, group: str, owner: str, name: str,
+                       fee_cents: int, cash_cents: int,
+                       ts_iso: str, app_id: str) -> dict:
+        with self.transaction():
+            if self.find_company_by_owner(group, owner) is not None:
+                raise StockError("COMPANY_LIMIT", "每群每人限 1 家公司")
+            player = self._conn.execute(
+                "SELECT coin_cents, coins FROM players "
+                "WHERE group_key=? AND name=?",
+                (group, owner),
+            ).fetchone()
+            if player is None or self._cents_of(player) < fee_cents:
+                raise StockError("INSUFFICIENT_COINS", "金币不足")
+            code = self.next_company_code(group)
+            self.credit_coin_cents(
+                group, owner, -fee_cents, "company_register", None,
+                ts_iso, app_id)
+            self._conn.execute(
+                """INSERT INTO companies
+                   (group_key, code, name, owner, total_shares, owner_shares,
+                    float_shares, cash_cents, price_cents, status,
+                    created_at, updated_at)
+                   VALUES (?, ?, ?, ?, 1000, 600, 400, ?, 100, 'active',
+                           ?, ?)""",
+                (group, code, name, owner, cash_cents, ts_iso, ts_iso),
+            )
+            self._conn.execute(
+                """INSERT INTO company_shareholders
+                   (group_key, code, name, shares, updated_at)
+                   VALUES (?, ?, ?, 600, ?)""",
+                (group, code, owner, ts_iso),
+            )
+            row = self._company_row(group, code)
+        return dict(row)
+
+    def list_company_shareholders(self, group: str,
+                                  code: str) -> list[dict]:
+        with self._lock:
+            rows = self._conn.execute(
+                """SELECT name, shares FROM company_shareholders
+                   WHERE group_key=? AND code=? ORDER BY shares DESC, name""",
+                (group, code),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def list_company_position_holders(self, group: str,
+                                      code: str) -> list[dict]:
+        with self._lock:
+            rows = self._conn.execute(
+                """SELECT name, qty FROM stock_positions
+                   WHERE group_key=? AND code=? AND qty > 0
+                   ORDER BY name""",
+                (group, code),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def get_company_daily_result(self, group: str, code: str,
+                                 date: str) -> Optional[dict]:
+        with self._lock:
+            row = self._conn.execute(
+                """SELECT group_key, code, date, profit_cents,
+                          cash_after_cents, dividend_cents, salary_cents,
+                          price_after_cents, created_at
+                   FROM company_daily_results
+                   WHERE group_key=? AND code=? AND date=?""",
+                (group, code, date),
+            ).fetchone()
+        return None if row is None else dict(row)
+
+    def recent_company_profits(self, group: str, code: str,
+                               limit: int = 3) -> list[int]:
+        with self._lock:
+            rows = self._conn.execute(
+                """SELECT profit_cents FROM company_daily_results
+                   WHERE group_key=? AND code=?
+                   ORDER BY date DESC LIMIT ?""",
+                (group, code, limit),
+            ).fetchall()
+        return [r["profit_cents"] for r in rows]
+
+    def recent_company_results(self, group: str, code: str,
+                               limit: int = 3) -> list[dict]:
+        with self._lock:
+            rows = self._conn.execute(
+                """SELECT date, profit_cents, cash_after_cents,
+                          dividend_cents, salary_cents, price_after_cents
+                   FROM company_daily_results
+                   WHERE group_key=? AND code=?
+                   ORDER BY date DESC LIMIT ?""",
+                (group, code, limit),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def apply_company_settlement(self, group: str, code: str, date: str,
+                                 profit_cents: int, cash_after_cents: int,
+                                 dividend_cents: int, salary_cents: int,
+                                 price_after_cents: int,
+                                 ts_iso: str) -> None:
+        with self.transaction():
+            self._conn.execute(
+                """UPDATE companies
+                   SET cash_cents=?, price_cents=?, updated_at=?
+                   WHERE group_key=? AND code=?""",
+                (cash_after_cents, price_after_cents, ts_iso, group, code),
+            )
+            self._conn.execute(
+                """INSERT INTO company_daily_results
+                   (group_key, code, date, profit_cents, cash_after_cents,
+                    dividend_cents, salary_cents, price_after_cents, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(group_key, code, date) DO UPDATE SET
+                     profit_cents=excluded.profit_cents,
+                     cash_after_cents=excluded.cash_after_cents,
+                     dividend_cents=excluded.dividend_cents,
+                     salary_cents=excluded.salary_cents,
+                     price_after_cents=excluded.price_after_cents""",
+                (group, code, date, profit_cents, cash_after_cents,
+                 dividend_cents, salary_cents, price_after_cents, ts_iso),
+            )
+
+    def insert_company_event(self, group: str, code: str, date: str,
+                             event_type: str, amount_cents: int,
+                             ts_iso: str) -> None:
+        with self._lock:
+            self._conn.execute(
+                """INSERT INTO company_events
+                   (group_key, code, date, event_type, amount_cents, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (group, code, date, event_type, amount_cents, ts_iso),
+            )
+
+    def delist_company(self, group: str, code: str, ts_iso: str,
+                       app_id: str) -> dict:
+        with self.transaction():
+            company = self._company_row(group, code)
+            if company is None:
+                raise StockError("UNKNOWN_CODE", "公司不存在")
+            if company["status"] == "delisted":
+                return {"company": dict(company), "liquidated": []}
+            price = company["price_cents"]
+            rows = self._conn.execute(
+                "SELECT name, qty, cost_cents FROM stock_positions "
+                "WHERE group_key=? AND code=? AND qty > 0",
+                (group, code),
+            ).fetchall()
+            liquidated = []
+            for row in rows:
+                amount = row["qty"] * price
+                self.credit_coin_cents(
+                    group, row["name"], amount, "company_delist", code,
+                    ts_iso, app_id)
+                self._conn.execute(
+                    """INSERT INTO stock_trades
+                       (dispatch_id, group_key, name, code, side, qty,
+                        price_cents, amount_cents, created_at)
+                       VALUES (NULL, ?, ?, ?, 'sell', ?, ?, ?, ?)""",
+                    (group, row["name"], code, row["qty"], price, amount,
+                     ts_iso),
+                )
+                self._conn.execute(
+                    "DELETE FROM stock_positions "
+                    "WHERE group_key=? AND name=? AND code=?",
+                    (group, row["name"], code),
+                )
+                liquidated.append({"name": row["name"], "qty": row["qty"],
+                                   "price_cents": price,
+                                   "amount_cents": amount})
+            self._conn.execute(
+                "UPDATE companies SET status='delisted', updated_at=? "
+                "WHERE group_key=? AND code=?",
+                (ts_iso, group, code),
+            )
+            company = self._company_row(group, code)
+        return {"company": dict(company), "liquidated": liquidated}
+
     def stats(self) -> dict:
         with self._lock:
             players = self._conn.execute(
@@ -1413,5 +2028,19 @@ class Store:
                 "SELECT COUNT(*) AS c FROM coin_ledger").fetchone()["c"]
             charms = self._conn.execute(
                 "SELECT COUNT(*) AS c FROM charm_ledger").fetchone()["c"]
+            stock_positions = self._conn.execute(
+                "SELECT COUNT(*) AS c FROM stock_positions").fetchone()["c"]
+            stock_trades = self._conn.execute(
+                "SELECT COUNT(*) AS c FROM stock_trades").fetchone()["c"]
+            companies = self._conn.execute(
+                "SELECT COUNT(*) AS c FROM companies "
+                "WHERE status='active'").fetchone()["c"]
+            stock_welcome = self._conn.execute(
+                "SELECT COUNT(*) AS c FROM coin_ledger "
+                "WHERE reason='stock_welcome'").fetchone()["c"]
         return {"players": players, "groups": groups,
-                "coin_ledger": coins, "charm_ledger": charms}
+                "coin_ledger": coins, "charm_ledger": charms,
+                "stock_positions": stock_positions,
+                "stock_trades": stock_trades,
+                "companies": companies,
+                "stock_welcome": stock_welcome}

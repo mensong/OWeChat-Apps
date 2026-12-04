@@ -40,6 +40,15 @@ def _llm_text(config: DispatchConfig) -> str:
     )
 
 
+def _memory_text(config: DispatchConfig) -> str:
+    settings = config.memory
+    if not settings.enabled:
+        return "未启用"
+    return "启用 · {} · 上下文 {} 条".format(
+        settings.base_url, settings.context_messages
+    )
+
+
 def render_startup(config: DispatchConfig) -> str:
     """把 LOGO 和当前配置的启动信息拼成一段文本，末尾带空行。"""
 
@@ -60,6 +69,7 @@ def render_startup(config: DispatchConfig) -> str:
         ),
         ("机器人名", "、".join(normalizer.mention.bot_names) or "（未配置）"),
         ("LLM 归一", _llm_text(config)),
+        ("共享记忆", _memory_text(config)),
         ("Python", f"{platform.python_version()} · {sys.platform}"),
         ("启动时间", datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
     ]

@@ -452,8 +452,8 @@ class Config:
         if not 0 <= d["redpacket_window_start_hour"] < d["redpacket_window_end_hour"] <= 24:
             raise ConfigError("redpacket_window_start_hour/end_hour must satisfy "
                               "0 <= start < end <= 24")
-        if d["redpacket_grab_minutes"] < 1:
-            raise ConfigError("redpacket_grab_minutes must be >= 1")
+        if d["redpacket_grab_minutes"] < 0:
+            raise ConfigError("redpacket_grab_minutes must be >= 0")
         if d["rob_cooldown_minutes"] < 0:
             raise ConfigError("rob_cooldown_minutes must be >= 0")
         if d["rob_max_per_day"] < 1 or d["rob_robbed_max_per_day"] < 1:

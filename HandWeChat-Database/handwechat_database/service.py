@@ -18,7 +18,7 @@ from urllib.parse import parse_qs, urlparse
 
 from .config import AppAccount
 from .errors import (BadRequest, Conflict, Forbidden, NotFound,
-                     ServiceError, Unauthorized)
+                     ServiceError, StockError, Unauthorized)
 from .store import Store
 from .util import fmt_iso, normalize_name, normalize_title, parse_iso
 
@@ -157,9 +157,41 @@ def _idem_key(body: dict, *, required: bool = False) -> Optional[str]:
     return value
 
 
-def _request_hash(body: dict) -> str:
-    raw = json.dumps(body, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+def _request_hash(body: dict, ignore: tuple[str, ...] = ()) -> str:
+    payload = {k: v for k, v in body.items() if k not in ignore}
+    raw = json.dumps(payload, ensure_ascii=False, sort_keys=True,
+                     separators=(",", ":"))
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+COMPANY_REGISTER_FEE_CENTS = 50000
+COMPANY_CASH_FROM_FEE_CENTS = 30000
+COMPANY_INITIAL_PRICE_CENTS = 100
+
+
+def _company_price_cents(prev_price: int, cash_after: int, total_shares: int,
+                         recent_profits: list[int], seed_text: str) -> int:
+    """按方案公式计算公司股价（整数分），并做 ±20% 单日限幅。"""
+    total_shares = max(1, int(total_shares))
+    book_cents = max(0, int(cash_after)) // total_shares
+    if recent_profits:
+        eps_cents = sum(int(p) // total_shares
+                        for p in recent_profits) // len(recent_profits)
+    else:
+        eps_cents = 0
+    premium_milli = max(500, min(2000, 1000 + eps_cents * 100))
+    digest = hashlib.sha256(seed_text.encode("utf-8")).hexdigest()
+    mood_milli = 900 + int(digest[:8], 16) % 201
+    price = book_cents * premium_milli * mood_milli // 1_000_000
+    price = max(1, price)
+    prev = max(1, int(prev_price))
+    low = max(1, prev * 80 // 100)
+    high = max(1, prev * 120 // 100)
+    return max(low, min(high, price))
+
+
+def _today_iso() -> str:
+    return datetime.now().astimezone().date().isoformat()
 
 
 class TxSession:
@@ -306,6 +338,48 @@ class DatabaseService:
         if path == "/api/v1/ledger" and method == "GET":
             self._require_scope(app, "economy", "admin")
             return 200, self._public_ledger(query)
+
+        if path == "/api/v1/stock/accounts/ensure" and method == "POST":
+            self._require_scope(app, "stock", "admin")
+            return self._stock_result(lambda: self._stock_ensure(app, body))
+        if path == "/api/v1/stock/accounts" and method == "GET":
+            self._require_scope(app, "stock", "admin")
+            return self._stock_result(lambda: self._stock_accounts(
+                app, query))
+        if path == "/api/v1/stock/trades" and method == "POST":
+            self._require_scope(app, "stock", "admin")
+            return self._stock_result(lambda: self._stock_trade(app, body))
+        if path == "/api/v1/stock/ranks/snapshot" and method == "POST":
+            self._require_scope(app, "stock", "admin")
+            return self._stock_result(lambda: self._stock_rank_snapshot(
+                app, body))
+        if path == "/api/v1/stock/ranks" and method == "GET":
+            self._require_scope(app, "stock", "admin")
+            return self._stock_result(lambda: self._stock_ranks(query))
+        if path == "/api/v1/companies" and method == "POST":
+            self._require_scope(app, "stock", "admin")
+            return self._stock_result(lambda: self._company_create(app, body))
+        if path == "/api/v1/companies" and method == "GET":
+            self._require_scope(app, "stock", "admin")
+            return self._stock_result(lambda: self._company_list(query))
+        if path.startswith("/api/v1/companies/"):
+            parts = path.split("/")
+            if len(parts) in (5, 6):
+                code = parts[4].upper()
+                if len(parts) == 6 and parts[5] == "settle" \
+                        and method == "POST":
+                    self._require_scope(app, "stock", "admin")
+                    return self._stock_result(
+                        lambda: self._company_settle(app, code, body))
+                if len(parts) == 6 and parts[5] == "delist" \
+                        and method == "POST":
+                    self._require_scope(app, "stock", "admin")
+                    return self._stock_result(
+                        lambda: self._company_delist(app, code, body))
+                if len(parts) == 5 and method == "GET":
+                    self._require_scope(app, "stock", "admin")
+                    return self._stock_result(
+                        lambda: self._company_detail(app, code, query))
 
         if path == "/api/v1/internal/tx" and method == "POST":
             self._require_scope(app, "game", "admin")
@@ -555,6 +629,338 @@ class DatabaseService:
                      "since": since, "until": until,
                      "actor_only": actor_only})
         return data
+
+    # ---------- stock / companies ----------
+
+    @staticmethod
+    def _stock_result(fn):
+        try:
+            return 200, {"ok": True, **fn()}
+        except StockError as exc:
+            return exc.status, {"ok": False, "error_code": exc.error_code,
+                                "message": exc.message}
+        except Conflict as exc:
+            return 409, {"ok": False, "error_code": "IDEMPOTENCY_CONFLICT",
+                         "message": exc.message}
+        except BadRequest as exc:
+            return 400, {"ok": False, "error_code": "INVALID_REQUEST",
+                         "message": exc.message}
+        except LookupError as exc:
+            return 404, {"ok": False, "error_code": "UNKNOWN_CODE",
+                         "message": str(exc)}
+        except ValueError as exc:
+            return 400, {"ok": False, "error_code": "INVALID_REQUEST",
+                         "message": str(exc)}
+
+    @staticmethod
+    def _stock_group(body: dict) -> str:
+        group = normalize_title(body.get("group"))
+        if not group:
+            raise BadRequest("group is required")
+        return group
+
+    def _stock_account_view(self, app: AppAccount, group: str, name: str,
+                            ts: str) -> dict:
+        player = self.store.get_player(group, name)
+        if player is None:
+            raise LookupError(f"player not found: {name}")
+        view = self._player_view(player, group, ts)
+        cents = int(view.get("coin_cents") or 0)
+        welcome_key = f"stock:welcome:{group}:{name}"
+        return {
+            "player": view,
+            "positions": self.store.list_stock_positions(group, name),
+            "welcome_granted": self.store.has_coin_ledger_key(
+                app.id, welcome_key),
+            "coin_rank": self.store.stock_coin_rank_position(group, cents),
+            "trades_today": self.store.count_stock_trades(
+                group, name, ts[:10] or _today_iso()),
+        }
+
+    def _stock_ensure(self, app: AppAccount, body: dict) -> dict:
+        group = self._stock_group(body)
+        name = normalize_name(body.get("name"))
+        if not name:
+            raise BadRequest("name is required")
+        ts = _parse_ts(body.get("ts"))
+        self.store.ensure_player(group, name, ts)
+        return self._stock_account_view(app, group, name, ts)
+
+    def _stock_accounts(self, app: AppAccount, query: dict) -> dict:
+        group = normalize_title(query.get("group"))
+        if not group:
+            raise BadRequest("group is required")
+        ts = _parse_ts(query.get("now"))
+        name = normalize_name(query.get("name"))
+        if name:
+            return self._stock_account_view(app, group, name, ts)
+        accounts = self.store.list_group_stock_accounts(group)
+        for row in accounts:
+            row["coin_rank"] = self.store.stock_coin_rank_position(
+                group, row["coin_cents"])
+        return {"group": group, "accounts": accounts}
+
+    def _stock_trade(self, app: AppAccount, body: dict) -> dict:
+        group = self._stock_group(body)
+        name = normalize_name(body.get("name"))
+        if not name:
+            raise BadRequest("name is required")
+        code = _str_field(body, "code", max_len=32).upper()
+        side = body.get("side")
+        if side not in ("buy", "sell"):
+            raise BadRequest("side must be buy or sell")
+        qty = _int_field(body, "qty")
+        if qty is None or qty < 1:
+            raise StockError("INVALID_QTY", "数量非法")
+        price_cents = _int_field(body, "price_cents", minimum=1)
+        if price_cents is None:
+            raise BadRequest("price_cents must be a positive integer")
+        dispatch_id = _str_field(body, "dispatch_id", required=False,
+                                 max_len=80)
+        key = _idem_key(body, required=True)
+        ts = _parse_ts(body.get("ts"))
+        if self.store.get_player(group, name) is None:
+            raise StockError("UNKNOWN_PLAYER", "请先发送「开始炒股」开户")
+
+        with self.store.transaction():
+            found = self.store.get_stock_idempotent(key)
+            req_hash = _request_hash(body, ignore=("ts",))
+            if found is not None:
+                if found["request_hash"] != req_hash:
+                    raise Conflict(
+                        "idempotency_key reused with a different payload")
+                return json.loads(found["response_json"])
+            if self.store.get_company(group, code) is not None:
+                result = self.store.apply_stock_trade(
+                    group, name, code, side, qty, price_cents, dispatch_id,
+                    ts, app.id, company_code=code)
+            elif re.match(r"^C\d{4,}$", code):
+                raise StockError("UNKNOWN_CODE", "公司不存在", status=404)
+            else:
+                result = self.store.apply_stock_trade(
+                    group, name, code, side, qty, price_cents, dispatch_id,
+                    ts, app.id)
+            self.store.put_stock_idempotent(
+                key, app.id, req_hash, result, ts)
+        return result
+
+    def _stock_rank_snapshot(self, app: AppAccount, body: dict) -> dict:
+        group = self._stock_group(body)
+        rows = body.get("rows")
+        if not isinstance(rows, list) or not rows:
+            raise BadRequest("rows must be a non-empty list")
+        if len(rows) > 500:
+            raise BadRequest("rows is too long (max 500)")
+        clean: list[dict] = []
+        for row in rows:
+            if not isinstance(row, dict):
+                raise BadRequest("rows items must be objects")
+            name = normalize_name(row.get("name"))
+            total = _int_field(row, "total_cents", minimum=0)
+            if not name or total is None:
+                raise BadRequest("row requires name and total_cents")
+            clean.append({"name": name, "total_cents": total})
+        ts = _parse_ts(body.get("ts"))
+        saved = self.store.save_stock_rank_snapshot(group, clean, ts)
+        return {"group": group, "saved": saved}
+
+    def _stock_ranks(self, query: dict) -> dict:
+        group = normalize_title(query.get("group"))
+        if not group:
+            raise BadRequest("group is required")
+        try:
+            limit = int(query.get("limit", 10))
+        except (TypeError, ValueError):
+            raise BadRequest("limit must be an integer")
+        if not 1 <= limit <= 100:
+            raise BadRequest("limit must be in 1..100")
+        entries = []
+        for index, row in enumerate(self.store.stock_ranks(group, limit), 1):
+            entries.append({"rank": index, "name": row["name"],
+                            "total_cents": row["total_cents"],
+                            "captured_at": row["captured_at"]})
+        return {"group": group, "entries": entries}
+
+    def _company_view(self, company: dict) -> dict:
+        data = dict(company)
+        data["market_cap_cents"] = (
+            int(company["price_cents"]) * int(company["total_shares"]))
+        data["shareholders"] = self.store.list_company_shareholders(
+            company["group_key"], company["code"])
+        data["recent_results"] = self.store.recent_company_results(
+            company["group_key"], company["code"], 3)
+        return data
+
+    def _company_create(self, app: AppAccount, body: dict) -> dict:
+        group = self._stock_group(body)
+        owner = normalize_name(body.get("owner"))
+        if not owner:
+            raise BadRequest("owner is required")
+        name = _str_field(body, "name", max_len=16)
+        key = _idem_key(body, required=True)
+        ts = _parse_ts(body.get("ts"))
+        with self.store.transaction():
+            found = self.store.get_stock_idempotent(key)
+            req_hash = _request_hash(body, ignore=("ts",))
+            if found is not None:
+                if found["request_hash"] != req_hash:
+                    raise Conflict(
+                        "idempotency_key reused with a different payload")
+                return json.loads(found["response_json"])
+            company = self.store.create_company(
+                group, owner, name, COMPANY_REGISTER_FEE_CENTS,
+                COMPANY_CASH_FROM_FEE_CENTS, ts, app.id)
+            response = {"company": self._company_view(company)}
+            self.store.put_stock_idempotent(key, app.id, req_hash,
+                                            response, ts)
+        return response
+
+    def _company_list(self, query: dict) -> dict:
+        group = normalize_title(query.get("group"))
+        if not group:
+            raise BadRequest("group is required")
+        active_only = str(query.get("active_only", "false")).lower() \
+            not in ("0", "false", "no")
+        companies = [self._company_view(c) for c in
+                     self.store.list_companies(group, active_only)]
+        return {"group": group, "companies": companies}
+
+    def _company_get(self, group: str, code: str) -> dict:
+        company = self.store.get_company(group, code)
+        if company is None:
+            raise StockError("UNKNOWN_CODE", "公司不存在", status=404)
+        return company
+
+    def _company_detail(self, app: AppAccount, code: str,
+                        query: dict) -> dict:
+        group = normalize_title(query.get("group"))
+        if not group:
+            raise BadRequest("group is required")
+        return {"company": self._company_view(
+            self._company_get(group, code))}
+
+    def _company_delist(self, app: AppAccount, code: str,
+                        body: dict) -> dict:
+        group = self._stock_group(body)
+        ts = _parse_ts(body.get("ts"))
+        result = self.store.delist_company(group, code, ts, app.id)
+        return {"company": self._company_view(result["company"]),
+                "liquidated": result["liquidated"]}
+
+    def _company_settle(self, app: AppAccount, code: str,
+                        body: dict) -> dict:
+        group = self._stock_group(body)
+        date = _str_field(body, "date", max_len=10)
+        try:
+            datetime.strptime(date, "%Y-%m-%d")
+        except ValueError:
+            raise BadRequest("date must be YYYY-MM-DD")
+        profit_cents = _int_field(body, "profit_cents")
+        if profit_cents is None:
+            raise BadRequest("profit_cents is required")
+        key = _idem_key(body, required=True)
+        ts = _parse_ts(body.get("ts"))
+        given_price = _int_field(body, "price_cents", minimum=1)
+
+        with self.store.transaction():
+            found = self.store.get_stock_idempotent(key)
+            req_hash = _request_hash(body, ignore=("ts",))
+            if found is not None:
+                if found["request_hash"] != req_hash:
+                    raise Conflict(
+                        "idempotency_key reused with a different payload")
+                return json.loads(found["response_json"])
+
+            company = self._company_get(group, code)
+
+            existing = self.store.get_company_daily_result(group, code, date)
+            if existing is not None:
+                response = {
+                    "company": self._company_view(company),
+                    "result": existing,
+                }
+                self.store.put_stock_idempotent(key, app.id, req_hash,
+                                                response, ts)
+                return response
+            if company["status"] != "active":
+                raise StockError("COMPANY_DELISTED", "公司已退市")
+
+            total_shares = int(company["total_shares"])
+            dividend_total = (profit_cents * 20 // 100
+                              if profit_cents > 0 else 0)
+            salary = profit_cents * 10 // 100 if profit_cents > 0 else 0
+            cash_after = int(company["cash_cents"]) + profit_cents \
+                - dividend_total - salary
+            allocated = 0
+            if dividend_total > 0:
+                holders: dict[str, int] = {}
+                for holder in self.store.list_company_shareholders(
+                        group, code):
+                    name = holder["name"]
+                    holders[name] = holders.get(name, 0) + int(holder["shares"])
+                for holder in self.store.list_company_position_holders(
+                        group, code):
+                    name = holder["name"]
+                    holders[name] = holders.get(name, 0) + int(holder["qty"])
+                for name, shares in holders.items():
+                    amount = dividend_total * shares // total_shares
+                    if amount <= 0:
+                        continue
+                    self.store.credit_coin_cents(
+                        group, name, amount, "company_dividend",
+                        code, ts, app.id,
+                        idempotency_key=f"company:dividend:{group}:{code}:"
+                                        f"{date}:{name}")
+                    allocated += amount
+            if dividend_total > allocated:
+                cash_after += dividend_total - allocated
+            if salary > 0:
+                self.store.credit_coin_cents(
+                    group, company["owner"], salary, "company_salary",
+                    code, ts, app.id,
+                    idempotency_key=f"company:salary:{group}:{code}:{date}")
+
+            covered = 0
+            if cash_after < 0:
+                deficit = -cash_after
+                owner = self.store.get_player(group, company["owner"])
+                owner_cents = int(owner.coin_cents) if owner else 0
+                covered = min(deficit, max(0, owner_cents // 10))
+                if covered > 0:
+                    self.store.credit_coin_cents(
+                        group, company["owner"], -covered,
+                        "company_loss_cover", code, ts, app.id,
+                        idempotency_key=f"company:loss:{group}:{code}:{date}")
+                    cash_after += covered
+                if covered:
+                    self.store.insert_company_event(
+                        group, code, date, "owner_cover", -covered, ts)
+
+            if given_price is not None:
+                prev = max(1, int(company["price_cents"]))
+                low = max(1, prev * 80 // 100)
+                high = max(1, prev * 120 // 100)
+                price_after = max(low, min(high, given_price))
+            else:
+                price_after = _company_price_cents(
+                    int(company["price_cents"]), cash_after, total_shares,
+                    self.store.recent_company_profits(group, code, 3),
+                    f"{group}|{code}|{date}")
+            self.store.apply_company_settlement(
+                group, code, date, profit_cents, cash_after,
+                dividend_total, salary, price_after, ts)
+            if cash_after < 0:
+                self.store.insert_company_event(
+                    group, code, date, "bankruptcy", cash_after, ts)
+                self.store.delist_company(group, code, ts, app.id)
+
+            company = self._company_get(group, code)
+            result = self.store.get_company_daily_result(group, code, date)
+            response = {"company": self._company_view(company),
+                        "result": result, "covered_cents": covered}
+            self.store.put_stock_idempotent(key, app.id, req_hash,
+                                            response, ts)
+        return response
 
     def _admin_players(self, body: dict) -> dict:
         action = _str_field(body, "action", max_len=40)

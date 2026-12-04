@@ -10,7 +10,7 @@ DEFAULT_PORT = 8101
 DEFAULT_DB_PATH = "data/handwechat.db"
 DEFAULT_LOG_DIR = "data/logs"
 
-VALID_SCOPES = frozenset({"economy", "game", "admin"})
+VALID_SCOPES = frozenset({"economy", "game", "admin", "stock"})
 
 DEFAULT_SETTINGS = {
     "initial_coins": 200,

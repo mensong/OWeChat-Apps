@@ -97,6 +97,45 @@ class LoadConfigTest(unittest.TestCase):
             with self.assertRaises(ConfigError):
                 load_config(path)
 
+    def test_memory_defaults_off(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.json"
+            write_config(path, config_dict())
+            memory = load_config(path).memory
+            self.assertFalse(memory.enabled)
+            self.assertEqual(memory.base_url, "http://127.0.0.1:8102")
+            self.assertEqual(memory.context_messages, 8)
+            self.assertEqual(memory.context_chars, 800)
+
+    def test_memory_parsed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.json"
+            data = config_dict()
+            data["memory"] = {
+                "enabled": True,
+                "base_url": "http://127.0.0.1:8102",
+                "token": "t",
+                "timeout_seconds": 0.3,
+                "record": False,
+                "context_messages": 4,
+                "context_chars": 400,
+            }
+            write_config(path, data)
+            memory = load_config(path).memory
+            self.assertTrue(memory.enabled)
+            self.assertFalse(memory.record)
+            self.assertEqual(memory.context_messages, 4)
+            self.assertEqual(memory.timeout_seconds, 0.3)
+
+    def test_memory_requires_http_url_when_enabled(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.json"
+            data = config_dict()
+            data["memory"] = {"enabled": True, "base_url": "127.0.0.1:8102"}
+            write_config(path, data)
+            with self.assertRaises(ConfigError):
+                load_config(path)
+
 
 class ConfigStoreTest(unittest.TestCase):
     def setUp(self) -> None:

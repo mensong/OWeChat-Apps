@@ -173,7 +173,8 @@ python -m game.simulator
 所有可调参数在 `config/game_config.json`：
 
 - 经济：`initial_coins`（初始 1000）、签到奖励与连签宝箱、打工与每日任务、
-  每日红包（`redpacket_*`）、打劫（`rob_*`）、转账手续费 5%、送礼/转账每日额度。
+  每日红包（`redpacket_*`，`redpacket_grab_minutes` 为 0 表示当天内不过期、抢完即止，
+  大于 0 则按分钟数过期）、打劫（`rob_*`）、转账手续费 5%、送礼/转账每日额度。
 - 魅力：`charm_base` 10，每 `charm_decay_period_days`（7）天衰减 `charm_decay_rate`（10%），
   只衰减超出基础值部分。
 - 奴隶：`slave_price_coeff` 2.0、随机系数范围 [0,10]、最低价 10、每主人最多 5 个奴隶、

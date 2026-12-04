@@ -131,6 +131,15 @@
 			}
 		]
 	},
+	"memory": {
+		"enabled": true,
+		"base_url": "http://127.0.0.1:8102",
+		"token": "dispatch-memory-4c1e9a7b2d6f8053",
+		"timeout_seconds": 0.5,
+		"record": true,
+		"context_messages": 8,
+		"context_chars": 800
+	},
 	"emit_extra": true,
 	"append_notice": false,
 	"skip_non_text": true

@@ -64,7 +64,15 @@ def render_banner(config: AppConfig, *, ascii_logo: bool = False) -> str:
     rule_text = "全部匹配" if not rules else f"{len(rules)} 条"
     key_text = "已配置" if config.llm.api_key else "未配置"
     memory = config.memory
-    persist_text = "开" if memory.persist else "关"
+    if memory.enabled:
+        memory_text = (
+            f"{memory.base_url} · 上下文 {memory.max_messages} 条"
+            f" / {memory.max_chars} 字"
+        )
+        memory_detail = f"调用方 app_id={config.gateway.app_id}"
+    else:
+        memory_text = "未启用"
+        memory_detail = "只带当前消息，无历史上下文"
 
     lines = [
         "",
@@ -79,12 +87,8 @@ def render_banner(config: AppConfig, *, ascii_logo: bool = False) -> str:
         _field("机器人", names),
         _field("模型", config.llm.endpoint),
         _INDENT + f"model={config.llm.model} · key={key_text}",
-        _field(
-            "记忆",
-            f"上限 {memory.max_messages} 条 · 保留 {memory.keep_recent}"
-            f" · 每批压缩 {memory.compress_batch} 条",
-        ),
-        _INDENT + f"落盘 {persist_text} · {memory.dir}",
+        _field("记忆", memory_text),
+        _INDENT + memory_detail,
         _field(
             "日志",
             f"{config.logging.file}（{config.logging.level}）"

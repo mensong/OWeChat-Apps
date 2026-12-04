@@ -11,13 +11,15 @@
     apps.bat start llm-chat    只操作指定应用，多个用逗号分隔
     apps.bat restart llm-chat,monopoly
     apps.bat start database    只启动数据服务
-    apps.bat stop database     停止数据服务（停止全部不会停它）
+    apps.bat stop database     停止数据服务（停止全部不会停它和记忆服务）
+    apps.bat stop memory       停止记忆服务（停止全部不会停它）
 
   说明：
     - 各应用目录在本脚本同级目录（HandWeChat-Apps）下；license-bot 例外，位于 ..\WindowUse\server。
     - 启动时如果发现同一应用有多个实例，会先全部停掉再启动一个，避免 4009 互踢。
     - license-bot 的网关地址显式指到 $LicenseGateway（脚本原默认指向旧地址）。
     - 启动任一应用前会先确保 HandWeChat-Database 已启动且健康；停止全部不会停数据库。
+    - 启动任一应用前会尝试启动 HandWeChat-Memory；停止全部同样不会停它。记忆服务不可用时应用照常运行，只是没有历史上下文。
 #>
 [CmdletBinding()]
 param(
@@ -91,8 +93,84 @@ function Wait-DatabaseHealthy([int]$TimeoutSeconds = 10) {
     return $false
 }
 
-function Start-Database {
-    $db = Get-DatabaseInfo
+function Get-MemoryInfo {
+    $dir = Join-Path $Root "HandWeChat-Memory"
+    $address = "127.0.0.1"
+    $port = 8102
+    $configPath = Join-Path $dir "config.json"
+    if (Test-Path -LiteralPath $configPath) {
+        try {
+            $cfg = Get-Content -LiteralPath $configPath -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($cfg.port) { $port = [int]$cfg.port }
+            if ($cfg.host -and $cfg.host -ne "0.0.0.0" -and $cfg.host -ne "::") {
+                $address = [string]$cfg.host
+            }
+        }
+        catch {
+            Write-Host "  无法解析记忆配置：$configPath，按 127.0.0.1:$port 处理" -ForegroundColor Yellow
+        }
+    }
+    return [pscustomobject]@{
+        Dir = $dir
+        Address = $address
+        Port = $port
+        Url = ("http://{0}:{1}" -f $address, $port)
+    }
+}
+
+function Test-MemoryHealthy {
+    $mem = Get-MemoryInfo
+    try {
+        $health = Invoke-RestMethod -Uri ("{0}/health" -f $mem.Url) -TimeoutSec 2
+        return ($health.status -eq "ok")
+    }
+    catch {
+        return $false
+    }
+}
+
+function Wait-MemoryHealthy([int]$TimeoutSeconds = 10) {
+    $mem = Get-MemoryInfo
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    while ((Get-Date) -lt $deadline) {
+        try {
+            $health = Invoke-RestMethod -Uri ("{0}/health" -f $mem.Url) -TimeoutSec 2
+            if ($health.status -eq "ok") {
+                Write-Host ("  memory：健康（{0}，chats={1}，messages={2}）" -f $mem.Url, $health.chats, $health.messages)
+                return $true
+            }
+        }
+        catch { }
+        Start-Sleep -Milliseconds 250
+    }
+    return $false
+}
+
+function Start-Memory {
+    $mem = Get-MemoryInfo
+    if (Test-MemoryHealthy) {
+        Write-Host "  memory：已运行且健康，跳过"
+        return
+    }
+    $memApp = @($Apps | Where-Object { $_.Id -eq "memory" }) | Select-Object -First 1
+    if ($null -eq $memApp) {
+        Write-Host "  memory：未找到应用配置" -ForegroundColor Yellow
+        return
+    }
+    if (@(Get-AppProcesses $memApp).Count -gt 0) {
+        # 已有进程可能仍在启动中，先给它几秒
+        if (Wait-MemoryHealthy 5) { return }
+    }
+    if (-not (Start-One $memApp)) {
+        Write-Host "  memory：启动失败，记忆功能将降级" -ForegroundColor Yellow
+        return
+    }
+    if (-not (Wait-MemoryHealthy 10)) {
+        Write-Host "  memory：健康检查失败，记忆功能将降级（日志：HandWeChat-Memory\data\logs\memory.log）" -ForegroundColor Yellow
+    }
+}
+
+function Start-Database {    $db = Get-DatabaseInfo
     if (Test-DatabaseHealthy) {
         Write-Host "  database：已运行且健康，跳过"
         return
@@ -116,6 +194,7 @@ function Start-Database {
 # Args 里的 {script} 会替换成应用的绝对脚本路径，便于按命令行精确识别进程
 $Apps = @(
     [pscustomobject]@{ Id = "database";    Dir = "HandWeChat-Database";    Venv = $false; Args = @("-X", "utf8", "-m", "handwechat_database", "--config", "config.json"); Match = "handwechat_database"; Gateway = $false }
+    [pscustomobject]@{ Id = "memory";      Dir = "HandWeChat-Memory";      Venv = $false; Args = @("-X", "utf8", "-m", "handwechat_memory", "--config", "config.json"); Match = "handwechat_memory"; Gateway = $false }
     [pscustomobject]@{ Id = "dispatch";    Dir = "HandWeChat-Dispatch";    Venv = $false; Args = @("-m", "handwechat_dispatch", "run", "--config", "config.json"); Match = "handwechat_dispatch" }
     [pscustomobject]@{ Id = "anti-recall"; Dir = "HandWeChat-AntiRecall";  Venv = $false; Args = @("{script}"); Match = "HandWeChat-AntiRecall\main.py" }
     [pscustomobject]@{ Id = "images";      Dir = "HandWeChat-Images";      Venv = $false; Args = @("{script}"); Match = "HandWeChat-Images\main.py" }
@@ -125,6 +204,7 @@ $Apps = @(
     [pscustomobject]@{ Id = "social-game"; Dir = "HandWeChat-SocialGame";              Venv = $false; Args = @("-X", "utf8", "-m", "game.main"); Match = "game.main" }
     [pscustomobject]@{ Id = "llm-chat";    Dir = "HandWeChat-LlmChat";         Venv = $true;  Args = @("-m", "handwechat_llm", "--config", "config.json"); Match = "handwechat_llm" }
     [pscustomobject]@{ Id = "monopoly";    Dir = "HandWeChat-Monopoly";    Venv = $true;  Args = @("-m", "monopoly"); Match = "-m monopoly" }
+    [pscustomobject]@{ Id = "stock-game";  Dir = "HandWeChat-VirtualFinancialSystem"; Venv = $true; Args = @("-m", "stock_game", "--config", "config.json"); Match = "-m stock_game" }
     [pscustomobject]@{ Id = "license-bot"; Dir = "..\WindowUse\server";       Venv = $true;  Args = @("{script}", "--gateway-url", $LicenseGateway); Match = "wx_license_bot.py" }
 )
 
@@ -232,11 +312,13 @@ function Invoke-Start {
     Write-Host "启动下游应用："
     $targets = @(Get-TargetApps)
     Start-Database
+    $needMemory = @($targets | Where-Object { $_.Id -ne "database" }).Count -gt 0
+    if ($needMemory) { Start-Memory }
     $ok = 0
-    foreach ($app in @($targets | Where-Object { $_.Id -ne "database" })) {
+    foreach ($app in @($targets | Where-Object { $_.Id -ne "database" -and $_.Id -ne "memory" })) {
         if (Start-One $app) { $ok++ }
     }
-    Write-Host "完成：数据库已就绪，$ok 个应用已启动"
+    Write-Host "完成：数据库与记忆服务已就绪，$ok 个应用已启动"
 }
 
 function Invoke-Stop {
@@ -245,10 +327,14 @@ function Invoke-Stop {
     $explicit = $App.Count -gt 0
     foreach ($app in $targets) {
         if ($app.Id -eq "database" -and -not $explicit) { continue }
+        if ($app.Id -eq "memory" -and -not $explicit) { continue }
         Stop-One $app | Out-Null
     }
     if (-not $explicit -and (Test-DatabaseHealthy)) {
         Write-Host "  database：保持运行（如需停止：apps.bat stop database）"
+    }
+    if (-not $explicit -and (Test-MemoryHealthy)) {
+        Write-Host "  memory：保持运行（如需停止：apps.bat stop memory）"
     }
 }
 
@@ -276,6 +362,20 @@ function Invoke-Status {
         Write-Host "数据库：离线（$($db.Url)）" -ForegroundColor Yellow
     }
 
+    $mem = Get-MemoryInfo
+    if (Test-MemoryHealthy) {
+        $detail = ""
+        try {
+            $health = Invoke-RestMethod -Uri ("{0}/health" -f $mem.Url) -TimeoutSec 2
+            $detail = "  chats=$($health.chats)  messages=$($health.messages)  compression=$($health.compression)"
+        }
+        catch { }
+        Write-Host "记忆：在线（$($mem.Url)$detail）"
+    }
+    else {
+        Write-Host "记忆：离线（$($mem.Url)），相关应用会降级为无历史上下文" -ForegroundColor Yellow
+    }
+
     $status = Get-GatewayStatus
     if ($status -eq $null) {
         Write-Host "网关不可达：$GatewayUrl" -ForegroundColor Yellow
@@ -285,7 +385,7 @@ function Invoke-Status {
     }
     Write-Host ""
     Write-Host ("{0,-14} {1,-16} {2}" -f "应用", "本地进程", "网关")
-    foreach ($app in @(Get-TargetApps | Where-Object { $_.Id -ne "database" })) {
+    foreach ($app in @(Get-TargetApps | Where-Object { $_.Id -ne "database" -and $_.Id -ne "memory" })) {
         $procs = @(Get-AppProcesses $app)
         $local = if ($procs.Count -eq 0) { "-" } else { "PID $(($procs | ForEach-Object { $_.ProcessId }) -join ', ')" }
         $remote = "-"

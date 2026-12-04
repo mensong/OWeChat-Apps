@@ -424,7 +424,7 @@
   "redpacket_piece_count": 10,
   "redpacket_window_start_hour": 8,
   "redpacket_window_end_hour": 12,
-  "redpacket_grab_minutes": 120,
+  "redpacket_grab_minutes": 0,
   "rob_cooldown_minutes": 1,
   "rob_max_per_day": 10,
   "rob_chance_win": 0.75,

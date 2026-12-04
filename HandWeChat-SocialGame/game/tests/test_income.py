@@ -1,6 +1,8 @@
 """金币新增来源：打工、每日任务、打劫、红包、连签宝箱。"""
 from datetime import timedelta
 
+import pytest
+
 from game.redpacket import RedPacketScheduler
 from game.rng import Rng
 
@@ -214,7 +216,7 @@ def test_rob_daily_limit(env_factory):
 
 def make_scheduler(e, tick_seconds=30):
     q = type("Q", (), {"sent": [], "enqueue": lambda self, t: self.sent.append(t)})()
-    s = RedPacketScheduler(e.store, e.engine, Rng(sequence=[0]), e.engine.log,
+    s = RedPacketScheduler(e.store, e.engine, Rng(sequence=[0] * 10), e.engine.log,
                            queue=q, clock=e.clock, tick_seconds=tick_seconds)
     return s, q
 
@@ -285,6 +287,46 @@ def test_redpacket_expires(env_factory):
     s.tick(e.clock.t)
     e.clock.advance(minutes=61)
     assert "过期" in e.send("张三", "抢红包")
+
+
+def test_redpacket_zero_minutes_lasts_all_day(env_factory):
+    e = build_env(env_factory, redpacket_total_coins=100, redpacket_piece_count=2,
+                  redpacket_grab_minutes=0)
+    e.engine.tracker.key = e.group
+    e.clock.t = e.clock.t.replace(hour=7, minute=0)
+    s, q = make_scheduler(e)
+    s.tick(e.clock.t)
+    e.clock.t = e.clock.t.replace(hour=8, minute=0)
+    text = s.tick(e.clock.t)
+    assert "今天抢完即止" in text
+    e.clock.t = e.clock.t.replace(hour=20, minute=0)
+    assert s.tick(e.clock.t) is None
+    date = e.clock.t.date().isoformat()
+    assert e.store.get_red_packet(e.group, date).status == "open"
+    assert "抢到" in e.send("张三", "抢红包")
+
+
+def test_redpacket_zero_minutes_closes_previous_day(env_factory):
+    e = build_env(env_factory, redpacket_total_coins=100, redpacket_piece_count=2,
+                  redpacket_grab_minutes=0)
+    e.engine.tracker.key = e.group
+    e.clock.t = e.clock.t.replace(hour=7, minute=0)
+    s, q = make_scheduler(e)
+    s.tick(e.clock.t)
+    e.clock.t = e.clock.t.replace(hour=8, minute=0)
+    s.tick(e.clock.t)
+    day1 = e.clock.t.date().isoformat()
+    e.clock.t = (e.clock.t + timedelta(days=1)).replace(hour=0, minute=10)
+    s.tick(e.clock.t)
+    assert e.store.get_red_packet(e.group, day1).status == "closed"
+
+
+def test_redpacket_grab_minutes_validation(cfg):
+    from game.config import Config, ConfigError
+    data = cfg.as_dict()
+    Config({**data, "redpacket_grab_minutes": 0})
+    with pytest.raises(ConfigError):
+        Config({**data, "redpacket_grab_minutes": -1})
 
 
 def test_redpacket_without_packet(env_factory):

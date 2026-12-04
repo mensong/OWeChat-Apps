@@ -17,6 +17,7 @@ from .app import DispatchApp
 from .banner import print_startup
 from .config import ConfigStore, DispatchConfig, load_config
 from .llm import LLMError, LLMNormalizer
+from .memory import MemoryLink
 from .normalize import ConfigError, NormalizeResult
 from .window import set_window_title
 
@@ -44,18 +45,33 @@ def _cmd_run(args: argparse.Namespace) -> int:
     print_startup(config)
     store = ConfigStore(args.config, logger=logger)
     config = store.current()
-    app = DispatchApp(store, logger=logger)
+    memory = MemoryLink(logger)
     client = GatewayClient(
         app_id=config.gateway.app_id,
         token=config.gateway.token,
         url=config.gateway.url,
         rules=[],
-        on_offer=app.on_offer,
         reconnect_seconds=config.gateway.reconnect_seconds,
         logger=logger,
     )
+    app = DispatchApp(
+        store,
+        logger=logger,
+        memory=memory,
+        context_getter=lambda: client.context,
+    )
+    client.on_offer = app.on_offer
+    client.on_bot_reply = app.on_bot_reply
     logger.info(
         "连接网关 %s，app_id=%s", config.gateway.url, config.gateway.app_id
+    )
+    logger.info(
+        "记忆 enabled=%s url=%s 写入=%s 上下文=%d条/%d字",
+        config.memory.enabled,
+        config.memory.base_url,
+        config.memory.record,
+        config.memory.context_messages,
+        config.memory.context_chars,
     )
     if config.llm.enabled:
         logger.warning(
@@ -154,7 +170,7 @@ def _cmd_check_config(args: argparse.Namespace) -> int:
     )
     print(
         "OK  app_id={}  url={}  commands={}  aliases={}  regex_aliases={}  "
-        "bot_names={}  canonical={}  llm={}".format(
+        "bot_names={}  canonical={}  llm={}  memory={}".format(
             config.gateway.app_id,
             config.gateway.url,
             normalizer.command_count,
@@ -163,6 +179,11 @@ def _cmd_check_config(args: argparse.Namespace) -> int:
             len(normalizer.mention.bot_names),
             normalizer.mention.canonical_text,
             llm_text,
+            (
+                "on  url={}".format(config.memory.base_url)
+                if config.memory.enabled
+                else "off"
+            ),
         )
     )
     return 0

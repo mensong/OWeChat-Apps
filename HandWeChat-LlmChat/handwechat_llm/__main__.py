@@ -33,17 +33,6 @@ def main(argv: list[str] | None = None) -> int:
         print(f"配置错误：{exc}", file=sys.stderr)
         return 2
 
-    # 旧版 SDK 没有 bot_reply 回调，先给出明确提示，避免构造客户端时抛 TypeError。
-    try:
-        from handwechat_gateway_sdk import BotReply  # noqa: F401
-    except ImportError:
-        print(
-            "网关 SDK 版本过旧，缺少 BotReply；请运行 start.bat 自动升级，"
-            "或手动安装最新 handwechat_gateway_sdk wheel。",
-            file=sys.stderr,
-        )
-        return 2
-
     set_window_title(config.gateway.app_id)
     logger = setup_logging(config.logging)
     print_banner(config)

@@ -63,13 +63,13 @@ class LLMConfig:
 
 @dataclass(frozen=True)
 class MemoryConfig:
-    max_messages: int = 100
-    keep_recent: int = 80
-    compress_batch: int = 20
-    summary_max_chars: int = 1000
-    persist: bool = True
-    record_bot_replies: bool = True
-    dir: Path = Path("data/memory")
+    enabled: bool = False
+    base_url: str = "http://127.0.0.1:8102"
+    token: str = ""
+    timeout_seconds: float = 1.0
+    max_messages: int = 80
+    max_chars: int = 6000
+    include_summary: bool = True
 
 
 @dataclass(frozen=True)
@@ -173,24 +173,27 @@ def config_from_dict(
         ),
     )
     memory = MemoryConfig(
+        enabled=_boolean(memory_raw, "enabled", False),
+        base_url=_string(
+            memory_raw, "base_url", "http://127.0.0.1:8102"
+        ).strip()
+        or "http://127.0.0.1:8102",
+        token=_string(memory_raw, "token", ""),
+        timeout_seconds=_number(
+            memory_raw, "timeout_seconds", 1.0, minimum=0.1, maximum=10.0
+        ),
         max_messages=_integer(
-            memory_raw, "max_messages", 100, minimum=4, maximum=1000
+            memory_raw, "max_messages", 80, minimum=1, maximum=500
         ),
-        keep_recent=_integer(memory_raw, "keep_recent", 80, minimum=1, maximum=999),
-        compress_batch=_integer(
-            memory_raw, "compress_batch", 20, minimum=1, maximum=1000
+        max_chars=_integer(
+            memory_raw, "max_chars", 6000, minimum=200, maximum=50000
         ),
-        summary_max_chars=_integer(
-            memory_raw, "summary_max_chars", 1000, minimum=50, maximum=4000
-        ),
-        persist=_boolean(memory_raw, "persist", True),
-        record_bot_replies=_boolean(
-            memory_raw, "record_bot_replies", True
-        ),
-        dir=_directory(memory_raw, "dir", "data/memory", base),
+        include_summary=_boolean(memory_raw, "include_summary", True),
     )
-    if memory.keep_recent >= memory.max_messages:
-        raise ConfigError("memory.keep_recent 必须小于 memory.max_messages")
+    if memory.enabled and not memory.base_url.startswith(
+        ("http://", "https://")
+    ):
+        raise ConfigError("memory.base_url 必须以 http:// 或 https:// 开头")
     reply = ReplyConfig(
         max_chars=_integer(reply_raw, "max_chars", 1500, minimum=50, maximum=4000),
         error_reply=_string(

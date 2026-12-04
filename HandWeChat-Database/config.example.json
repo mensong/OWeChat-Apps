@@ -21,6 +21,11 @@
       "id": "monopoly",
       "token": "change-me-monopoly",
       "scopes": ["economy"]
+    },
+    {
+      "id": "stock-game",
+      "token": "change-me-stock-game",
+      "scopes": ["stock", "economy"]
     }
   ]
 }

@@ -31,6 +31,7 @@ class Player:
     last_job_at: Optional[str] = None
     last_rob_at: Optional[str] = None
     marriage_paid: int = 0
+    coin_cents: int = 0
 
 
 @dataclass

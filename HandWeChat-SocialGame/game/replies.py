@@ -361,8 +361,9 @@ def rob_fail(sender: str, target: str, penalty: int, coins: int) -> str:
 
 
 def redpacket_announce(total: int, pieces: int, minutes: int) -> str:
+    validity = f"{minutes} 分钟内有效" if minutes > 0 else "今天抢完即止"
     return (f"群红包来啦！\n"
-            f"总金额 {total} 金币，共 {pieces} 份，{minutes} 分钟内有效。\n"
+            f"总金额 {total} 金币，共 {pieces} 份，{validity}。\n"
             f"发送「抢红包」开抢～")
 
 

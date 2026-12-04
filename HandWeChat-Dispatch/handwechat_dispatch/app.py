@@ -11,6 +11,7 @@ from handwechat_gateway_sdk import Decision, Offer, ResponseItem
 
 from .config import ConfigStore, DispatchConfig
 from .llm import LLMError, LLMNormalizer, LLMRewrite, LLMSettings
+from .memory import MemoryLink
 from .normalize import NormalizeResult
 
 
@@ -21,9 +22,13 @@ class DispatchApp:
         self,
         store: ConfigStore,
         logger: Optional[logging.Logger] = None,
+        memory: Optional[MemoryLink] = None,
+        context_getter=None,
     ) -> None:
         self.store = store
         self.logger = logger or logging.getLogger("handwechat_dispatch")
+        self.memory = memory or MemoryLink(self.logger)
+        self._context_getter = context_getter
         self._llm_lock = asyncio.Lock()
         self._llm_settings: Optional[LLMSettings] = None
         self._llm: Optional[LLMNormalizer] = None
@@ -34,6 +39,7 @@ class DispatchApp:
                 await self._llm.close()
                 self._llm = None
                 self._llm_settings = None
+        await self.memory.close()
 
     async def on_offer(self, offer: Offer) -> Decision:
         config = self.store.current()
@@ -51,8 +57,25 @@ class DispatchApp:
                 return self._rewrite(config, offer, None, {}, sender=sender)
             return Decision.rewrite()
 
+        chat, chat_type = self._chat_context()
         result = config.normalizer.normalize(offer.content)
-        llm_result = await self._try_llm(config, result)
+        context = ""
+        if self._needs_llm(config, result) and chat and config.memory.enabled:
+            # 先取上下文再写当前消息，避免把当前消息重复喂给模型；
+            # 写入放在 LLM 调用之前，保证记忆顺序与消息到达顺序一致。
+            context = await self.memory.context_text(
+                config.memory, chat, config.gateway.app_id
+            )
+        await self._record_message(
+            config,
+            offer,
+            sender,
+            result.content if result.changed else None,
+            message_type,
+            chat,
+            chat_type,
+        )
+        llm_result = await self._try_llm(config, result, context)
         if llm_result is not None:
             extra = result.to_extra()
             extra["reason"] = "llm"
@@ -69,25 +92,76 @@ class DispatchApp:
         extra = result.to_extra() if result.changed else {}
         return self._rewrite(config, offer, content, extra, sender=sender)
 
-    async def _try_llm(
-        self, config: DispatchConfig, result: NormalizeResult
-    ) -> Optional[LLMRewrite]:
+    @staticmethod
+    def _needs_llm(config: DispatchConfig, result: NormalizeResult) -> bool:
         settings = config.llm
         if not settings.enabled:
-            return None
+            return False
         if not result.addressed_to_bot or result.command is not None:
+            return False
+        body = result.body.strip()
+        return bool(body) and len(body) <= settings.max_input_chars
+
+    async def _try_llm(
+        self, config: DispatchConfig, result: NormalizeResult, context: str
+    ) -> Optional[LLMRewrite]:
+        if not self._needs_llm(config, result):
             return None
         body = result.body.strip()
-        if not body or len(body) > settings.max_input_chars:
-            return None
         try:
-            normalizer = await self._llm_for(settings)
-            return await normalizer.rewrite(body)
+            normalizer = await self._llm_for(config.llm)
+            return await normalizer.rewrite(body, context=context)
         except LLMError as exc:
             self.logger.warning("LLM 归一失败，原样放行：%s", exc)
         except Exception:
             self.logger.exception("LLM 归一异常，原样放行")
         return None
+
+    async def _record_message(
+        self,
+        config: DispatchConfig,
+        offer: Offer,
+        sender: str,
+        content: Optional[str],
+        message_type,
+        chat: str,
+        chat_type: Optional[str],
+    ) -> None:
+        if not chat or not config.memory.enabled:
+            return
+        if isinstance(message_type, str) and message_type and message_type != "text":
+            return
+        text = content if content is not None else offer.content
+        await self.memory.record_user(
+            config.memory,
+            chat=chat,
+            chat_type=chat_type,
+            sender=sender,
+            content=text,
+            message_id=offer.message_id,
+            ts=str(offer.message.get("received_at") or ""),
+        )
+
+    async def on_bot_reply(self, reply) -> None:
+        config = self.store.current()
+        if not config.memory.enabled or not config.memory.record:
+            return
+        if str(getattr(reply, "status", "") or "") not in ("", "success"):
+            return
+        chat = str(getattr(reply, "chat_title", "") or "").strip()
+        if not chat:
+            chat, _ = self._chat_context()
+        if not chat:
+            return
+        await self.memory.record_bot_reply(config.memory, reply, chat)
+
+    def _chat_context(self) -> tuple[str, Optional[str]]:
+        context = (
+            self._context_getter() if self._context_getter is not None else None
+        )
+        title = str(getattr(context, "chat_title", "") or "").strip()
+        chat_type = getattr(context, "chat_type", None)
+        return title, chat_type
 
     async def _llm_for(self, settings: LLMSettings) -> LLMNormalizer:
         async with self._llm_lock:

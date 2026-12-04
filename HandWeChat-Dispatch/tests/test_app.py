@@ -7,6 +7,7 @@ import json
 import logging
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 
 from handwechat_gateway_sdk import Offer
@@ -75,12 +76,36 @@ class FakeLLM:
         self.result = result
         self.error = error
         self.calls: list[str] = []
+        self.contexts: list[str] = []
 
-    async def rewrite(self, text: str):
+    async def rewrite(self, text: str, *, context: str = ""):
         self.calls.append(text)
+        self.contexts.append(context)
         if self.error is not None:
             raise self.error
         return self.result
+
+
+class FakeMemory:
+    def __init__(self, context: str = "") -> None:
+        self.context = context
+        self.users: list[dict] = []
+        self.replies: list[tuple] = []
+        self.context_calls: list[tuple] = []
+        self.closed = False
+
+    async def record_user(self, settings, **kwargs) -> None:
+        self.users.append(kwargs)
+
+    async def record_bot_reply(self, settings, reply, chat) -> None:
+        self.replies.append((reply, chat))
+
+    async def context_text(self, settings, chat, app_id) -> str:
+        self.context_calls.append((chat, app_id))
+        return self.context
+
+    async def close(self) -> None:
+        self.closed = True
 
 
 class DispatchAppTest(unittest.IsolatedAsyncioTestCase):
@@ -99,11 +124,13 @@ class DispatchAppTest(unittest.IsolatedAsyncioTestCase):
     def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def attach(self, fake: FakeLLM) -> FakeLLM:
+    def attach(self, fake: FakeLLM, app=None) -> FakeLLM:
+        target = self.app if app is None else app
+
         async def _llm_for(_settings):
             return fake
 
-        self.app._llm_for = _llm_for
+        target._llm_for = _llm_for
         return fake
 
     async def test_local_command_skips_llm(self) -> None:
@@ -238,6 +265,86 @@ class DispatchAppTest(unittest.IsolatedAsyncioTestCase):
         decision = await app.on_offer(make_offer("签到", sender="王五"))
         self.assertIsNone(decision.content)
         self.assertIsNone(decision.sender)
+
+    def make_memory_app(self, *, context: str = ""):
+        data = config_dict()
+        data["memory"] = {
+            "enabled": True,
+            "base_url": "http://127.0.0.1:8102",
+            "token": "dispatch-memory",
+            "timeout_seconds": 0.5,
+            "record": True,
+            "context_messages": 8,
+            "context_chars": 800,
+        }
+        path = Path(self._tmp.name) / "config_memory.json"
+        path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        memory = FakeMemory(context=context)
+        app = DispatchApp(
+            ConfigStore(path, logger=self.logger),
+            logger=self.logger,
+            memory=memory,
+            context_getter=lambda: SimpleNamespace(
+                chat_title="测试群聊（2）", chat_type="group"
+            ),
+        )
+        return app, memory
+
+    async def test_memory_records_normalized_message(self) -> None:
+        app, memory = self.make_memory_app()
+        await app.on_offer(make_offer("签到", sender="张三"))
+        self.assertEqual(len(memory.users), 1)
+        record = memory.users[0]
+        self.assertEqual(record["chat"], "测试群聊（2）")
+        self.assertEqual(record["chat_type"], "group")
+        self.assertEqual(record["sender"], "张三")
+        self.assertEqual(record["content"], "签到")
+        self.assertEqual(record["message_id"], "m-1")
+
+    async def test_memory_records_rewritten_content(self) -> None:
+        app, memory = self.make_memory_app()
+        await app.on_offer(make_offer("@小助手 签到"))
+        self.assertEqual(memory.users[0]["content"], "@bot 签到")
+
+    async def test_memory_context_goes_to_llm(self) -> None:
+        app, memory = self.make_memory_app(context="张三：上次说的那个")
+        fake = self.attach(FakeLLM(result=None), app)
+        decision = await app.on_offer(make_offer("@小助手 再提醒一次"))
+        self.assertEqual(
+            memory.context_calls, [("测试群聊（2）", "dispatch")]
+        )
+        self.assertEqual(fake.contexts, ["张三：上次说的那个"])
+        self.assertEqual(decision.content, "@bot 再提醒一次")
+
+    async def test_memory_disabled_skips(self) -> None:
+        app, memory = self.make_memory_app()
+        data = config_dict()
+        path = Path(self._tmp.name) / "config_memory_off.json"
+        path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        app.store = ConfigStore(path, logger=self.logger)
+        self.attach(FakeLLM(result=None), app)
+        await app.on_offer(make_offer("@小助手 再提醒一次"))
+        self.assertEqual(memory.users, [])
+        self.assertEqual(memory.context_calls, [])
+
+    async def test_bot_reply_recorded(self) -> None:
+        app, memory = self.make_memory_app()
+        reply = SimpleNamespace(
+            reply_id="b1",
+            chat_title="测试群聊（2）",
+            chat_type="group",
+            text="签到成功",
+            images=(),
+            item_app="checkin",
+            app_id="checkin",
+            completed_at="2026-12-01T10:00:01+08:00",
+            sent_at="2026-12-01T10:00:00+08:00",
+            item_id="i1",
+            part_index=0,
+            status="success",
+        )
+        await app.on_bot_reply(reply)
+        self.assertEqual(memory.replies, [(reply, "测试群聊（2）")])
 
 
 if __name__ == "__main__":

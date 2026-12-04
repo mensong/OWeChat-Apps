@@ -26,6 +26,7 @@ _CONFIG_FIELDS = {
     "commands",
     "regex_aliases",
     "llm",
+    "memory",
     "emit_extra",
     "append_notice",
     "skip_non_text",
@@ -41,10 +42,22 @@ class GatewaySettings:
 
 
 @dataclass(frozen=True)
+class MemorySettings:
+    enabled: bool = False
+    base_url: str = "http://127.0.0.1:8102"
+    token: str = ""
+    timeout_seconds: float = 0.5
+    record: bool = True
+    context_messages: int = 8
+    context_chars: int = 800
+
+
+@dataclass(frozen=True)
 class DispatchConfig:
     gateway: GatewaySettings
     normalizer: Normalizer
     llm: LLMSettings = LLMSettings()
+    memory: MemorySettings = MemorySettings()
     emit_extra: bool = True
     append_notice: bool = False
     skip_non_text: bool = True
@@ -98,11 +111,13 @@ def load_config(path: str | Path) -> DispatchConfig:
     )
     normalizer = Normalizer.from_dict(data)
     llm = _parse_llm(data.get("llm"))
+    memory = _parse_memory(data.get("memory"))
 
     return DispatchConfig(
         gateway=gateway,
         normalizer=normalizer,
         llm=llm,
+        memory=memory,
         emit_extra=_as_bool(data.get("emit_extra", True), "emit_extra"),
         append_notice=_as_bool(
             data.get("append_notice", False), "append_notice"
@@ -285,6 +300,58 @@ def _parse_intent_command(raw, field: str) -> IntentCommand:
         slots=tuple(slots),
         examples=tuple(
             _as_string_list(raw.get("examples", []), f"{field}.examples")
+        ),
+    )
+
+
+def _parse_memory(raw) -> MemorySettings:
+    if raw is None:
+        return MemorySettings()
+    if not isinstance(raw, dict):
+        raise ConfigError("memory 必须是对象")
+    _check_unknown(
+        raw,
+        {
+            "enabled",
+            "base_url",
+            "token",
+            "timeout_seconds",
+            "record",
+            "context_messages",
+            "context_chars",
+        },
+        "memory",
+    )
+
+    enabled = _as_bool(raw.get("enabled", False), "memory.enabled")
+    base_url = str(raw.get("base_url") or "").strip()
+    if enabled:
+        if not base_url.startswith(("http://", "https://")):
+            raise ConfigError(
+                "memory.base_url 必须以 http:// 或 https:// 开头"
+            )
+    return MemorySettings(
+        enabled=enabled,
+        base_url=base_url or "http://127.0.0.1:8102",
+        token=str(raw.get("token") or ""),
+        timeout_seconds=_as_number(
+            raw.get("timeout_seconds", 0.5),
+            "memory.timeout_seconds",
+            0.1,
+            5.0,
+        ),
+        record=_as_bool(raw.get("record", True), "memory.record"),
+        context_messages=_as_int(
+            raw.get("context_messages", 8),
+            "memory.context_messages",
+            1,
+            50,
+        ),
+        context_chars=_as_int(
+            raw.get("context_chars", 800),
+            "memory.context_chars",
+            200,
+            4000,
         ),
     )
 

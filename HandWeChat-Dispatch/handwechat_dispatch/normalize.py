@@ -37,6 +37,7 @@ _CONFIG_FIELDS = {
     "commands",
     "regex_aliases",
     "llm",
+    "memory",
     "emit_extra",
     "append_notice",
     "skip_non_text",

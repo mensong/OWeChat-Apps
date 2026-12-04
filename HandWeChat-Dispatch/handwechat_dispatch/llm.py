@@ -35,6 +35,7 @@ _PROMPT_HEADER = """\
 - 时间统一改写成机器人能识别的格式：HH:MM；明天用「明天HH:MM」；带日期用「YYYY-MM-DD HH:MM」；周期提醒用点分隔的 cron 表达式。
 - 相对时间（如半小时后）按当前时间换算成上面的格式。
 - 槽位值不要包含 @机器人、引号或换行。
+- 如果消息里有「他/她/这个/刚才/再来一次」等指代，可以参考给出的最近聊天记录理解，但只处理当前消息。
 
 可用指令："""
 
@@ -137,7 +138,9 @@ class LLMNormalizer:
     async def close(self) -> None:
         await self._client.aclose()
 
-    async def rewrite(self, text: str) -> Optional[LLMRewrite]:
+    async def rewrite(
+        self, text: str, *, context: str = ""
+    ) -> Optional[LLMRewrite]:
         """归一一条正文；不需要归一、失败或低置信度时返回 None。"""
 
         settings = self.settings
@@ -147,9 +150,11 @@ class LLMNormalizer:
         if not value or len(value) > settings.max_input_chars:
             return None
 
-        if value in self._cache:
-            cached = self._cache.pop(value)
-            self._cache[value] = cached
+        context = (context or "").strip()
+        cache_key = value if not context else f"{value}\n--\n{context}"
+        if cache_key in self._cache:
+            cached = self._cache.pop(cache_key)
+            self._cache[cache_key] = cached
             if cached is None:
                 return None
             self.logger.info(
@@ -161,12 +166,12 @@ class LLMNormalizer:
             return replace(cached, latency_ms=0, cached=True)
 
         started = time.monotonic()
-        raw = await self._complete(value)
+        raw = await self._complete(value, context)
         rewrite = self._parse_response(raw)
         latency_ms = int((time.monotonic() - started) * 1000)
         if rewrite is not None:
             rewrite = replace(rewrite, latency_ms=latency_ms)
-        self._cache_put(value, rewrite)
+        self._cache_put(cache_key, rewrite)
 
         if rewrite is None:
             self.logger.info(
@@ -183,7 +188,7 @@ class LLMNormalizer:
         )
         return rewrite
 
-    async def _complete(self, text: str) -> str:
+    async def _complete(self, text: str, context: str = "") -> str:
         settings = self.settings
         headers = {"Content-Type": "application/json"}
         if settings.api_key:
@@ -192,7 +197,10 @@ class LLMNormalizer:
             "model": settings.model,
             "messages": [
                 {"role": "system", "content": self._system_prompt},
-                {"role": "user", "content": _build_user_message(text)},
+                {
+                    "role": "user",
+                    "content": _build_user_message(text, context),
+                },
             ],
             "temperature": settings.temperature,
             "max_tokens": settings.max_tokens,
@@ -330,9 +338,16 @@ def _build_system_prompt(settings: LLMSettings) -> str:
     return "\n".join(lines)
 
 
-def _build_user_message(text: str) -> str:
+def _build_user_message(text: str, context: str = "") -> str:
     now = datetime.now().strftime("%Y-%m-%d %H:%M")
-    return f"当前时间：{now}\n用户消息：{text}"
+    parts = [f"当前时间：{now}"]
+    context = (context or "").strip()
+    if context:
+        parts.append(
+            "【最近聊天记录，仅用于理解指代，不要直接回复】\n" + context
+        )
+    parts.append(f"用户消息：{text}")
+    return "\n\n".join(parts)
 
 
 def _loads_object(raw: str) -> dict:

@@ -39,8 +39,11 @@ class RedPacketScheduler:
         if not group or self.engine.paused:
             return None
         date = now.date().isoformat()
+        minutes = self.cfg.get("redpacket_grab_minutes")
         end = now.replace(hour=self.cfg.get("redpacket_window_end_hour"),
                           minute=0, second=0, microsecond=0)
+        if minutes <= 0:
+            self._close_previous_day(group, now)
         packet = self.store.get_red_packet(group, date)
         if packet is None:
             start = now.replace(hour=self.cfg.get("redpacket_window_start_hour"),
@@ -55,20 +58,26 @@ class RedPacketScheduler:
                 return None
         if packet.status == "scheduled":
             # 窗口结束仍未发出去（服务当时不在线）就作废，避免深夜补发
-            if now >= end + timedelta(minutes=self.cfg.get("redpacket_grab_minutes")):
+            if now >= end + timedelta(minutes=minutes):
                 self.store.close_red_packet(packet.id)
                 return None
             if now < parse_iso(packet.scheduled_at):
                 return None
             self.store.open_red_packet(packet.id, fmt_iso(now))
             return replies.redpacket_announce(
-                packet.total, packet.pieces, self.cfg.get("redpacket_grab_minutes"))
-        if packet.status == "open" and packet.opened_at:
-            expire_at = parse_iso(packet.opened_at) + timedelta(
-                minutes=self.cfg.get("redpacket_grab_minutes"))
+                packet.total, packet.pieces, minutes)
+        if minutes > 0 and packet.status == "open" and packet.opened_at:
+            expire_at = parse_iso(packet.opened_at) + timedelta(minutes=minutes)
             if now >= expire_at:
                 self.store.close_red_packet(packet.id)
         return None
+
+    def _close_previous_day(self, group: str, now) -> None:
+        """分钟数为 0（当天不过期）时，跨天后收掉昨天的红包。"""
+        yesterday = (now.date() - timedelta(days=1)).isoformat()
+        packet = self.store.get_red_packet(group, yesterday)
+        if packet is not None and packet.status != "closed":
+            self.store.close_red_packet(packet.id)
 
     async def run(self) -> None:
         while True:

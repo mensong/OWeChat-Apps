@@ -114,6 +114,7 @@ Authorization: Bearer <token>
 - `economy`：公共经济 API（查询、加减金币/魅力、奖励、转账、排行、流水）。
 - `game`：内部 RPC 与事务会话（WeChatBot 使用）。
 - `admin`：管理接口（设置、加扣、删除玩家等）。
+- `stock`：股票交易、持仓、排行与虚拟公司接口（stock-game 使用）。
 
 token 使用 `hmac.compare_digest` 比较；不要多个应用共用同一个 token。
 
@@ -230,6 +231,27 @@ curl "http://127.0.0.1:8101/api/v1/ledger/summary?group=888%E7%A7%8D%E7%94%B0%E5
   `reasons` 按金额绝对值排序，`apps` 按来源应用聚合。
 - `name` 可省略，省略时返回整群汇总。
 
+## 股票与虚拟公司接口
+
+需要 `stock` scope（或 `admin`），成功返回 `{"ok": true, ...}`，失败返回
+`{"ok": false, "error_code": "...", "message": "..."}`。
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| POST | `/api/v1/stock/accounts/ensure` | 开户，返回金币/持仓/今日交易数 |
+| GET | `/api/v1/stock/accounts` | 查询单个账户；不带 `name` 返回全群账户 |
+| POST | `/api/v1/stock/trades` | 买卖，幂等键必填 |
+| POST | `/api/v1/stock/ranks/snapshot` | 写入总资产快照 |
+| GET | `/api/v1/stock/ranks` | 读取排行 |
+| POST | `/api/v1/companies` | 注册公司（500 金币） |
+| GET | `/api/v1/companies` | 公司列表 |
+| GET | `/api/v1/companies/{code}` | 公司详情 |
+| POST | `/api/v1/companies/{code}/settle` | 每日结算（同日幂等） |
+| POST | `/api/v1/companies/{code}/delist` | 退市并清算持仓 |
+
+公司股票（`C0001`）与系统股票共用交易与持仓接口；买入扣流通股，卖出回补。
+完整字段与错误码见 `HandWeChat-VirtualFinancialSystem/docs/stock/api-contract.md`。
+
 ## 内部接口（WeChatBot 使用）
 
 `Store` 方法数量多，且每条指令需要共用一个事务，因此内部走白名单 RPC：
@@ -268,6 +290,14 @@ POST /api/v1/internal/tx/<id>/rollback
 | `gift_events` | 礼物事件与礼物榜 |
 | `idempotency` | 公共写接口的幂等记录 |
 | `settings` | 初始金币、魅力衰减参数 |
+| `stock_positions` / `stock_trades` | 股票持仓与成交 |
+| `stock_idempotency` | 股票/公司写接口幂等记录 |
+| `stock_rank_snapshots` | 股票总资产排行快照 |
+| `companies` / `company_daily_results` | 虚拟公司与每日结算 |
+| `company_shareholders` / `company_events` | 公司股东与事件 |
+
+`players.coin_cents` 以分为单位保存金币，`coins = floor(coin_cents/100)`；
+旧库启动时自动 `coin_cents = coins * 100` 回填，可重复执行。
 
 群标识沿用 WeChatBot 的 `normalize_title`：NFKC、去空白、去掉尾部 `(32)` /
 `（32人）`。昵称只做首尾空白清理。

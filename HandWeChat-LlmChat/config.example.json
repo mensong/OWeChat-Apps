@@ -25,13 +25,13 @@
     "retry_backoff_seconds": 1
   },
   "memory": {
-    "max_messages": 100,
-    "keep_recent": 80,
-    "compress_batch": 20,
-    "summary_max_chars": 1000,
-    "persist": true,
-    "record_bot_replies": true,
-    "dir": "data/memory"
+    "enabled": true,
+    "base_url": "http://127.0.0.1:8102",
+    "token": "change-me-llm-chat",
+    "timeout_seconds": 1.0,
+    "max_messages": 80,
+    "max_chars": 6000,
+    "include_summary": true
   },
   "reply": {
     "max_chars": 1500,

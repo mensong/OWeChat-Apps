@@ -14,9 +14,9 @@ def grab(ctx, group: str, sender: str) -> str:
     packet = ctx.store.get_red_packet(group, today)
     if packet is None or packet.status == "scheduled":
         return "现在还没有红包，等机器人发吧。"
-    if packet.status == "open" and packet.opened_at:
-        expire_at = parse_iso(packet.opened_at) + timedelta(
-            minutes=ctx.cfg.get("redpacket_grab_minutes"))
+    minutes = ctx.cfg.get("redpacket_grab_minutes")
+    if minutes > 0 and packet.status == "open" and packet.opened_at:
+        expire_at = parse_iso(packet.opened_at) + timedelta(minutes=minutes)
         if now >= expire_at:
             ctx.store.close_red_packet(packet.id)
             packet = ctx.store.get_red_packet(group, today)

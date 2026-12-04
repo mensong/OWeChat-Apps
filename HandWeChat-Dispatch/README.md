@@ -13,7 +13,11 @@ signin@张三                      -> @张三 签到
 无法识别的消息原样放行，不产生回复。
 
 启用 `llm` 后，本地规则未命中、且消息 `@` 了机器人的文本会交给大模型判断意图，
-再由配置模板拼成标准指令；不相关、超时或低置信度一律原样放行。
+再由配置模板拼成标准指令；不相关、超时或低置信度一律原样放行。归一前会从
+`HandWeChat-Memory` 取一小段最近聊天记录，帮助理解「他/她/这个/再来一次」这类指代。
+
+本应用同时是共享记忆的唯一写入方：归一完成后的用户消息、网关广播的机器人回复
+都写进记忆服务，供 LlmChat 和其他应用读取。
 
 ## 安装
 
@@ -239,6 +243,26 @@ python scripts/build_glyph_confusions.py --model-dir zh-glyph-similarity-model
 > 网关超时：这一层会占用单条消息的处理时间，必须把网关给 dispatch 的
 > `timeout_ms` 调到大于 `timeout_seconds`（建议 5000），并相应放大
 > `round_deadline_ms`（建议 10000）。否则网关按超时处理，改写结果会被丢弃。
+
+### memory
+
+本应用是共享记忆的唯一写入方：归一完成后把用户消息写入 `HandWeChat-Memory`，
+并通过网关 `bot_reply` 写入所有机器人的实际回复；LLM 归一前再读取最近上下文。
+
+| 字段 | 默认 | 说明 |
+| --- | --- | --- |
+| `enabled` | `false` | 是否启用共享记忆。关闭时行为与之前完全一致。 |
+| `base_url` | `http://127.0.0.1:8102` | 记忆服务地址。 |
+| `token` | 空 | 与 `HandWeChat-Memory/config.json` 的 `apps[].token` 一致。 |
+| `timeout_seconds` | `0.5` | 热路径读写超时；超时按不可用处理。 |
+| `record` | `true` | 是否写入用户消息和机器人回复。 |
+| `context_messages` / `context_chars` | `8` / `800` | 给 LLM 归一用的上下文预算。 |
+
+- 非 `text` 消息（含 `type=time` 分隔符）不写入记忆。
+- 写入的是归一化后的正文，下游应用和模型看到的文本一致。
+- 机器人回复按 `reply_id + item_id + part_index` 幂等，多段回复不会被去重掉。
+- 记忆服务不可用时归一照常进行；连续失败后 30 秒内熔断，不再请求。
+- 详细接口与压缩策略见 [HandWeChat-Memory/README.md](../HandWeChat-Memory/README.md)。
 
 ### 其它开关
 

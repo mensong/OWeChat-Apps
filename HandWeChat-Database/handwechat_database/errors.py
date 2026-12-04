@@ -50,3 +50,13 @@ class TooManyRequests(ServiceError):
 class ServiceUnavailable(ServiceError):
     status = 503
     code = "service_unavailable"
+
+
+class StockError(Exception):
+    """股票/公司接口的业务错误，返回 {ok:false, error_code, message}。"""
+
+    def __init__(self, error_code: str, message: str, status: int = 400):
+        super().__init__(message)
+        self.error_code = error_code
+        self.message = message
+        self.status = status

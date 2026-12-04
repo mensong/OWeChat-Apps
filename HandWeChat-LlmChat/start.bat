@@ -7,7 +7,7 @@ set "SDK_WHEEL="
 
 set "NEED_INSTALL="
 if exist "%VENV_PY%" (
-    "%VENV_PY%" -c "import handwechat_gateway_sdk, httpx; from handwechat_gateway_sdk import BotReply" >nul 2>nul
+    "%VENV_PY%" -c "import handwechat_gateway_sdk, httpx" >nul 2>nul
     if not errorlevel 1 goto run
     set "NEED_INSTALL=1"
 )

@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "handwechat-memory"
+version = "0.1.0"
+description = "HandWeChat shared chat memory service"
+requires-python = ">=3.11"
+dependencies = []
+
+[tool.setuptools.packages.find]
+include = ["handwechat_memory*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
