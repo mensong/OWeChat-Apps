@@ -241,7 +241,7 @@ def test_same_time_reminders_merged(tmp_path: Path) -> None:
     tick(make_scheduler(store, client))
 
     assert len(client.sent) == 1
-    assert client.sent[0][0] == "[@张三] 喝水；[@李四] 开会"
+    assert client.sent[0][0] == "[@张三] 喝水\n[@李四] 开会"
     assert store.snapshot() == []
 
 
@@ -251,7 +251,7 @@ def test_merged_message_contains_default_text(tmp_path: Path) -> None:
     client = FakeClient()
     tick(make_scheduler(store, client))
 
-    assert client.sent[0][0] == "[@张三] 喝水；[@张三] 你设定的时间到了。"
+    assert client.sent[0][0] == "[@张三] 喝水\n[@张三] 你设定的时间到了。"
 
 
 @freeze_time("2026-11-18 12:30:10")
@@ -279,7 +279,7 @@ def test_cron_and_once_same_time_merged(tmp_path: Path) -> None:
     tick(make_scheduler(store, client))
 
     assert len(client.sent) == 1
-    assert client.sent[0][0] == "[@张三] 喝水；[@张三] 喝水"
+    assert client.sent[0][0] == "[@张三] 喝水\n[@张三] 喝水"
     snapshot = store.snapshot()
     assert [r.id for r in snapshot] == ["c1"]
     assert snapshot[0].last_fired == "2026-11-18T12:30:00"

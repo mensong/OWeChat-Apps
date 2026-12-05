@@ -7,11 +7,12 @@ from types import SimpleNamespace
 from handwechat_gateway_sdk import Offer
 
 from stock_game.config import AppConfig
-from stock_game.db_client import DbUnavailable
+from stock_game.db_client import DbError, DbUnavailable
 from stock_game.market import MarketEngine
 from stock_game.rate_limit import RateLimiter
 from stock_game.session import StockSession
 from stock_game.universe import Stock, Universe
+from stock_game.util import today
 
 CHAT = "公司群(32)"
 GROUP = "公司群"
@@ -19,7 +20,7 @@ GROUP = "公司群"
 
 def make_universe() -> Universe:
     return Universe([
-        Stock(code="MOCK001", name="云岭白酒", industry="白酒",
+        Stock(code="F001", name="云岭白酒", industry="白酒",
               base_price_cents=1050, volatility=0.002, beta=1.1,
               gamma=1.0, shares=1000000),
     ], ["白酒"])
@@ -43,6 +44,8 @@ class FakeDb:
         self.positions: list[dict] = []
         self.adjust_calls = 0
         self.ensure_calls = 0
+        self.register_calls = 0
+        self.register_capital = 0
         self.trade_calls: list[dict] = []
         self.trades_today = 0
         self.down = False
@@ -87,22 +90,54 @@ class FakeDb:
                               "positions": data["positions"]}]}
 
     def trade(self, group, name, code, side, qty, price_cents, dispatch_id,
-              key, ts):
+              key, ts, impact=None, owner_impact=None):
         self._guard()
         self.trade_calls.append({"code": code, "side": side, "qty": qty,
                                  "price_cents": price_cents, "key": key})
         amount = qty * price_cents
+        owner_qty = 0
+        float_qty = qty
+        company = None
         if side == "buy":
             self.coins_cents -= amount
             self.positions = [{"code": code, "qty": qty,
                                "cost_cents": amount}]
             position = self.positions[0]
+            if code.startswith("C"):
+                company = next(c for c in self.companies_list
+                               if c["code"] == code)
+                company["float_shares"] -= qty
+                company["price_cents"] = price_cents + (impact or 0)
         else:
+            held = 0
+            for row in self.positions:
+                if row["code"] == code:
+                    held = int(row["qty"])
+            if code.startswith("C"):
+                company = next(c for c in self.companies_list
+                               if c["code"] == code)
+                if held < qty:
+                    owner_qty = qty - held
+                    if owner_qty > company["owner_shares"]:
+                        raise DbError("持仓不足", "INSUFFICIENT_POSITION")
+                    float_qty = held
+                company["owner_shares"] -= owner_qty
+                company["float_shares"] += qty
+                company["price_cents"] = max(
+                    1, price_cents - (owner_impact if owner_qty
+                                      else impact))
             self.coins_cents += amount
+            self.positions = [p for p in self.positions
+                              if p["code"] != code]
             position = None
-        return {"trade": {"side": side, "qty": qty,
-                          "price_cents": price_cents,
-                          "amount_cents": amount},
+        trade = {"side": side, "qty": qty,
+                 "price_cents": price_cents,
+                 "amount_cents": amount,
+                 "owner_qty": owner_qty,
+                 "float_qty": float_qty}
+        if company is not None:
+            trade["company"] = company
+        return {"trade": trade,
                 "player": {"coins": self.coins_cents // 100,
                            "coin_cents": self.coins_cents},
                 "position": position}
@@ -127,10 +162,13 @@ class FakeDb:
                 return {"company": company}
         raise AssertionError(code)
 
-    def register_company(self, group, owner, name, key, ts):
+    def register_company(self, group, owner, name, capital_coins, key, ts):
         self._guard()
-        company = {"code": "C0001", "name": name, "owner": owner,
-                   "price_cents": 100, "cash_cents": 30000,
+        self.register_calls += 1
+        self.register_capital = capital_coins
+        company = {"code": "C001", "name": name, "owner": owner,
+                   "price_cents": 100,
+                   "cash_cents": (capital_coins - 200) * 100,
                    "owner_shares": 600, "float_shares": 400,
                    "total_shares": 1000, "status": "active",
                    "market_cap_cents": 100000}
@@ -164,13 +202,20 @@ def text_of(decision) -> str:
     return "\n".join(item.text or "" for item in decision.response or ())
 
 
+def test_chart_window_is_one_day():
+    db = FakeDb()
+    session = make_session(db)
+    assert session._ticks_per_candle() == 120
+    assert session._max_candles() == 144
+
+
 def test_first_command_opens_account_and_grants_welcome_once():
     db = FakeDb()
     session = make_session(db)
     decision = run(session, make_offer("行情", "d1"))
     assert decision.action == "consume"
     assert db.adjust_calls == 1
-    assert "赠送 1000 金币启动资金" in text_of(decision)
+    assert "赠送 3000 金币启动资金" in text_of(decision)
     # 保留已有 response 项
     assert decision.response[0].id == "r1"
 
@@ -179,10 +224,33 @@ def test_first_command_opens_account_and_grants_welcome_once():
     assert "启动资金" not in text_of(decision)
 
 
+def test_quote_lists_companies():
+    db = FakeDb()
+    db.welcome_granted = True
+    db.companies_list = [{
+        "code": "C001", "name": "馒头宝宝公司", "owner": "张三",
+        "price_cents": 102, "cash_cents": 980000,
+        "total_shares": 1000, "owner_shares": 600, "float_shares": 400,
+        "capital_cents": 1000000, "day_open_price_cents": 100,
+        "day_open_date": today(), "status": "active",
+        "market_cap_cents": 102000}]
+    session = make_session(db)
+    decision = run(session, make_offer("行情", "d1"))
+    text = text_of(decision)
+    assert "C001 馒头宝宝公司" in text
+    assert "（+2.00%｜1分" in text
+    assert "已计入本群指数" in text
+
+
 def test_help_does_not_open_account():
     db = FakeDb()
     session = make_session(db)
-    run(session, make_offer("炒股帮助", "d1"))
+    decision = run(session, make_offer("金融帮助", "d1"))
+    text = text_of(decision)
+    assert "买入F001-100" in text
+    assert "卖出C001-5" in text
+    assert "清仓" in text
+    assert "减持" not in text
     assert db.adjust_calls == 0
     assert db.ensure_calls == 0
 
@@ -201,13 +269,92 @@ def test_buy_uses_fee_adjusted_price():
     db.coins_cents = 120000
     db.welcome_granted = True
     session = make_session(db)
-    decision = run(session, make_offer("买入 MOCK001 10", "d1"))
+    decision = run(session, make_offer("买入 F001 10", "d1"))
     assert decision.action == "consume"
     assert db.trade_calls == [{
-        "code": "MOCK001", "side": "buy", "qty": 10,
-        "price_cents": 1056,
+        "code": "F001", "side": "buy", "qty": 10,
+        "price_cents": 1051,
         "key": f"stock:trade:{GROUP}:d1"}]
     assert "买入成功" in text_of(decision)
+
+
+def test_buy_hyphen_form():
+    db = FakeDb()
+    db.coins_cents = 12000000
+    db.welcome_granted = True
+    session = make_session(db)
+    decision = run(session, make_offer("买入F001-100", "d1"))
+    assert decision.action == "consume"
+    assert db.trade_calls == [{
+        "code": "F001", "side": "buy", "qty": 100,
+        "price_cents": 1051,
+        "key": f"stock:trade:{GROUP}:d1"}]
+    assert "买入成功" in text_of(decision)
+
+
+def test_buy_compact_form():
+    db = FakeDb()
+    db.coins_cents = 120000
+    db.welcome_granted = True
+    session = make_session(db)
+    decision = run(session, make_offer("买入F00110", "d1"))
+    assert decision.action == "consume"
+    assert db.trade_calls == [{
+        "code": "F001", "side": "buy", "qty": 10,
+        "price_cents": 1051,
+        "key": f"stock:trade:{GROUP}:d1"}]
+    assert "买入成功" in text_of(decision)
+
+
+def test_clear_positions():
+    db = FakeDb()
+    db.coins_cents = 120000
+    db.welcome_granted = True
+    session = make_session(db)
+    run(session, make_offer("买入F001-10", "d1"))
+    assert db.positions
+    decision = run(session, make_offer("清仓", "d2"))
+    text = text_of(decision)
+    assert "清仓" in text
+    assert "卖出 1 只" in text
+    assert db.positions == []
+
+
+def test_clear_positions_keeps_owner_shares():
+    db = FakeDb()
+    db.coins_cents = 120000
+    db.welcome_granted = True
+    session = make_session(db)
+    run(session, make_offer("注册公司云岭奶茶", "d1"))
+    run(session, make_offer("买入C001-100", "d1b"))
+    decision = run(session, make_offer("清仓", "d2"))
+    assert "卖出 1 只" in text_of(decision)
+    assert db.positions == []
+    company = db.companies_list[0]
+    assert company["owner_shares"] == 600
+    assert company["float_shares"] == 400
+
+
+def test_sell_uses_owner_shares_when_float_short():
+    db = FakeDb()
+    db.coins_cents = 120000
+    db.welcome_granted = True
+    session = make_session(db)
+    run(session, make_offer("注册公司云岭奶茶", "d1"))
+    run(session, make_offer("买入C001-100", "d1b"))
+    decision = run(session, make_offer("卖出C001-200", "d2"))
+    text = text_of(decision)
+    assert "卖出成功" in text
+    assert "其中：流通股 100 股、老板股 100 股" in text
+    assert "老板持股：500 股" in text
+    assert "流通股：500 股" in text
+    assert db.positions == []
+    company = db.companies_list[0]
+    assert company["owner_shares"] == 500
+    assert company["float_shares"] == 500
+
+    decision = run(session, make_offer("卖出C001-700", "d3"))
+    assert "持仓不足" in text_of(decision)
 
 
 def test_trade_limits_amount_and_count():
@@ -215,12 +362,12 @@ def test_trade_limits_amount_and_count():
     db.coins_cents = 120000
     db.welcome_granted = True
     session = make_session(db)
-    decision = run(session, make_offer("买入 MOCK001 10000", "d1"))
+    decision = run(session, make_offer("买入 F001 10000", "d1"))
     assert "不能超过" in text_of(decision)
     assert db.trade_calls == []
 
-    db.trades_today = 50
-    decision = run(session, make_offer("买入 MOCK001 1", "d2"))
+    db.trades_today = 200
+    decision = run(session, make_offer("买入 F001 1", "d2"))
     assert "今日交易已达" in text_of(decision)
 
 
@@ -253,7 +400,18 @@ def test_rate_limit_replies():
 def test_quote_and_help():
     db = FakeDb()
     session = make_session(db)
-    assert "指数" in text_of(run(session, make_offer("行情", "d1")))
+    decision = run(session, make_offer("行情", "d1"))
+    assert "指数" in text_of(decision)
+    new_items = [item for item in decision.response or () if not item.id]
+    text_items = [item for item in new_items if item.text]
+    image_items = [item for item in new_items if item.images]
+    assert len(text_items) == 1
+    assert "\n" in (text_items[0].text or "")
+    assert len(image_items) == 1
+    assert image_items[0].images[0].name == "index.png"
+    market = next(iter(session.market.markets.values()))
+    assert market.tick_no >= 1
+
     before = db.ensure_calls
     assert "模拟炒股" in text_of(run(session, make_offer("炒股帮助", "d2")))
     assert db.ensure_calls == before
@@ -266,13 +424,40 @@ def test_register_company_flow():
     session = make_session(db)
     decision = run(session, make_offer("注册公司 云岭奶茶", "d1"))
     assert "注册成功" in text_of(decision)
-    assert db.companies_list[0]["code"] == "C0001"
+    assert db.companies_list[0]["code"] == "C001"
+    assert db.register_capital == 500
 
 
-def test_rank_snapshot():
+def test_register_company_with_capital():
     db = FakeDb()
+    db.coins_cents = 120000
     db.welcome_granted = True
     session = make_session(db)
-    decision = run(session, make_offer("排行", "d1"))
-    assert "排行" in text_of(decision)
-    assert db.rank_rows[0]["name"] == "张三"
+    decision = run(session, make_offer("注册公司 云岭奶茶 1000", "d1"))
+    assert "注册资金：1000 金币" in text_of(decision)
+    assert "公司现金：800" in text_of(decision)
+    assert db.register_capital == 1000
+
+
+def test_register_company_compact_capital():
+    db = FakeDb()
+    db.coins_cents = 120000
+    db.welcome_granted = True
+    session = make_session(db)
+    decision = run(session, make_offer("注册公司云岭奶茶1000", "d1"))
+    assert "注册资金：1000 金币" in text_of(decision)
+    assert db.register_capital == 1000
+
+
+def test_register_company_rejects_out_of_range_capital():
+    db = FakeDb()
+    db.coins_cents = 120000
+    db.welcome_granted = True
+    session = make_session(db)
+    decision = run(session, make_offer("注册公司 云岭奶茶 400", "d1"))
+    assert "500~10000" in text_of(decision)
+    assert db.register_calls == 0
+
+    decision = run(session, make_offer("注册公司 云岭奶茶 10001", "d2"))
+    assert "500~10000" in text_of(decision)
+    assert db.register_calls == 0

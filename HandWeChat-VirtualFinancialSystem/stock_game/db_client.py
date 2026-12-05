@@ -103,12 +103,19 @@ class DbClient:
 
     def trade(self, group: str, name: str, code: str, side: str, qty: int,
               price_cents: int, dispatch_id: str,
-              idempotency_key: str, ts: str) -> dict:
-        return self._request("POST", "/api/v1/stock/trades", {
+              idempotency_key: str, ts: str,
+              impact_cents: int | None = None,
+              owner_impact_cents: int | None = None) -> dict:
+        body = {
             "group": group, "name": name, "code": code, "side": side,
             "qty": qty, "price_cents": price_cents,
             "dispatch_id": dispatch_id,
-            "idempotency_key": idempotency_key, "ts": ts})
+            "idempotency_key": idempotency_key, "ts": ts}
+        if impact_cents is not None:
+            body["impact_cents"] = impact_cents
+        if owner_impact_cents is not None:
+            body["owner_impact_cents"] = owner_impact_cents
+        return self._request("POST", "/api/v1/stock/trades", body)
 
     def snapshot_ranks(self, group: str, rows: list[dict],
                        ts: str) -> dict:
@@ -122,9 +129,11 @@ class DbClient:
     # ---------- companies ----------
 
     def register_company(self, group: str, owner: str, name: str,
-                         idempotency_key: str, ts: str) -> dict:
+                         capital_coins: int, idempotency_key: str,
+                         ts: str) -> dict:
         return self._request("POST", "/api/v1/companies", {
             "group": group, "owner": owner, "name": name,
+            "capital_coins": capital_coins,
             "idempotency_key": idempotency_key, "ts": ts})
 
     def companies(self, group: str, active_only: bool = False) -> dict:
@@ -136,16 +145,21 @@ class DbClient:
         return self._request("GET", f"/api/v1/companies/{code}",
                              params={"group": group})
 
-    def settle_company(self, group: str, code: str, date: str,
+    def settle_company(self, group: str, code: str, period: str,
                        profit_cents: int, idempotency_key: str,
                        ts: str) -> dict:
         return self._request("POST", f"/api/v1/companies/{code}/settle", {
-            "group": group, "date": date, "profit_cents": profit_cents,
+            "group": group, "period": period, "profit_cents": profit_cents,
             "idempotency_key": idempotency_key, "ts": ts})
 
     def delist_company(self, group: str, code: str, ts: str) -> dict:
         return self._request("POST", f"/api/v1/companies/{code}/delist", {
             "group": group, "ts": ts})
+
+    def sync_company_prices(self, group: str, prices: list[dict],
+                            ts: str) -> dict:
+        return self._request("POST", "/api/v1/companies/prices", {
+            "group": group, "prices": prices, "ts": ts})
 
     def health(self) -> dict:
         return self._request("GET", "/health")

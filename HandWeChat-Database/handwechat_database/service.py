@@ -164,14 +164,15 @@ def _request_hash(body: dict, ignore: tuple[str, ...] = ()) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
-COMPANY_REGISTER_FEE_CENTS = 50000
-COMPANY_CASH_FROM_FEE_CENTS = 30000
-COMPANY_INITIAL_PRICE_CENTS = 100
+COMPANY_MIN_CAPITAL_CENTS = 50000
+COMPANY_MAX_CAPITAL_CENTS = 1000000
+COMPANY_BURN_CENTS = 20000
 
 
-def _company_price_cents(prev_price: int, cash_after: int, total_shares: int,
-                         recent_profits: list[int], seed_text: str) -> int:
-    """按方案公式计算公司股价（整数分），并做 ±20% 单日限幅。"""
+def _company_theoretical_price(cash_after: int, total_shares: int,
+                               recent_profits: list[int],
+                               seed_text: str) -> int:
+    """按方案公式计算公司股价（整数分），不含涨跌停。"""
     total_shares = max(1, int(total_shares))
     book_cents = max(0, int(cash_after)) // total_shares
     if recent_profits:
@@ -183,15 +184,43 @@ def _company_price_cents(prev_price: int, cash_after: int, total_shares: int,
     digest = hashlib.sha256(seed_text.encode("utf-8")).hexdigest()
     mood_milli = 900 + int(digest[:8], 16) % 201
     price = book_cents * premium_milli * mood_milli // 1_000_000
-    price = max(1, price)
+    return max(1, price)
+
+
+def _limit_company_price(raw_price: int, prev_price: int, day_open: int,
+                         hourly: bool) -> int:
+    """小时结算 ±2%，同时受当日开盘价 ±20% 限制；按日结算只受 ±20%。"""
+    price = max(1, int(raw_price))
     prev = max(1, int(prev_price))
-    low = max(1, prev * 80 // 100)
-    high = max(1, prev * 120 // 100)
+    if hourly:
+        low = max(1, prev * 98 // 100)
+        high = max(1, prev * 102 // 100)
+        price = max(low, min(high, price))
+    low = max(1, int(day_open) * 80 // 100)
+    high = max(1, int(day_open) * 120 // 100)
     return max(low, min(high, price))
 
 
 def _today_iso() -> str:
     return datetime.now().astimezone().date().isoformat()
+
+
+_PERIOD_RE = re.compile(r"^\d{4}-\d{2}-\d{2}(-\d{2})?$")
+
+
+def _parse_period(value) -> str:
+    """校验结算周期：YYYY-MM-DD 或 YYYY-MM-DD-HH。"""
+    if not isinstance(value, str) or not _PERIOD_RE.match(value):
+        raise BadRequest("period must be YYYY-MM-DD or YYYY-MM-DD-HH")
+    try:
+        datetime.strptime(value[:10], "%Y-%m-%d")
+    except ValueError:
+        raise BadRequest("invalid period date")
+    if len(value) == 13:
+        hour = int(value[11:13])
+        if not 0 <= hour <= 23:
+            raise BadRequest("period hour must be 00..23")
+    return value
 
 
 class TxSession:
@@ -362,6 +391,9 @@ class DatabaseService:
         if path == "/api/v1/companies" and method == "GET":
             self._require_scope(app, "stock", "admin")
             return self._stock_result(lambda: self._company_list(query))
+        if path == "/api/v1/companies/prices" and method == "POST":
+            self._require_scope(app, "stock", "admin")
+            return self._stock_result(lambda: self._company_prices(app, body))
         if path.startswith("/api/v1/companies/"):
             parts = path.split("/")
             if len(parts) in (5, 6):
@@ -717,6 +749,9 @@ class DatabaseService:
             raise BadRequest("price_cents must be a positive integer")
         dispatch_id = _str_field(body, "dispatch_id", required=False,
                                  max_len=80)
+        impact_cents = _int_field(body, "impact_cents", minimum=0)
+        owner_impact_cents = _int_field(
+            body, "owner_impact_cents", minimum=0)
         key = _idem_key(body, required=True)
         ts = _parse_ts(body.get("ts"))
         if self.store.get_player(group, name) is None:
@@ -733,8 +768,10 @@ class DatabaseService:
             if self.store.get_company(group, code) is not None:
                 result = self.store.apply_stock_trade(
                     group, name, code, side, qty, price_cents, dispatch_id,
-                    ts, app.id, company_code=code)
-            elif re.match(r"^C\d{4,}$", code):
+                    ts, app.id, company_code=code,
+                    impact_cents=impact_cents,
+                    owner_impact_cents=owner_impact_cents)
+            elif re.match(r"^C\d{3,}$", code):
                 raise StockError("UNKNOWN_CODE", "公司不存在", status=404)
             else:
                 result = self.store.apply_stock_trade(
@@ -788,7 +825,7 @@ class DatabaseService:
         data["shareholders"] = self.store.list_company_shareholders(
             company["group_key"], company["code"])
         data["recent_results"] = self.store.recent_company_results(
-            company["group_key"], company["code"], 3)
+            company["group_key"], company["code"], 6)
         return data
 
     def _company_create(self, app: AppAccount, body: dict) -> dict:
@@ -797,8 +834,14 @@ class DatabaseService:
         if not owner:
             raise BadRequest("owner is required")
         name = _str_field(body, "name", max_len=16)
+        capital_coins = _int_field(body, "capital_coins", default=500)
+        if capital_coins is None \
+                or not 500 <= capital_coins <= 10000:
+            raise StockError(
+                "INVALID_CAPITAL", "注册资金需在 500~10000 金币")
         key = _idem_key(body, required=True)
         ts = _parse_ts(body.get("ts"))
+        capital_cents = capital_coins * 100
         with self.store.transaction():
             found = self.store.get_stock_idempotent(key)
             req_hash = _request_hash(body, ignore=("ts",))
@@ -808,8 +851,8 @@ class DatabaseService:
                         "idempotency_key reused with a different payload")
                 return json.loads(found["response_json"])
             company = self.store.create_company(
-                group, owner, name, COMPANY_REGISTER_FEE_CENTS,
-                COMPANY_CASH_FROM_FEE_CENTS, ts, app.id)
+                group, owner, name, capital_cents,
+                capital_cents - COMPANY_BURN_CENTS, ts, app.id)
             response = {"company": self._company_view(company)}
             self.store.put_stock_idempotent(key, app.id, req_hash,
                                             response, ts)
@@ -824,6 +867,26 @@ class DatabaseService:
         companies = [self._company_view(c) for c in
                      self.store.list_companies(group, active_only)]
         return {"group": group, "companies": companies}
+
+    def _company_prices(self, app: AppAccount, body: dict) -> dict:
+        group = self._stock_group(body)
+        rows = body.get("prices")
+        if not isinstance(rows, list) or not rows:
+            raise BadRequest("prices must be a non-empty list")
+        if len(rows) > 500:
+            raise BadRequest("prices is too long (max 500)")
+        clean = []
+        for row in rows:
+            if not isinstance(row, dict):
+                raise BadRequest("prices items must be objects")
+            code = _str_field(row, "code", max_len=16).upper()
+            price = _int_field(row, "price_cents", minimum=1)
+            if price is None:
+                raise BadRequest("price_cents is required")
+            clean.append({"code": code, "price_cents": price})
+        ts = _parse_ts(body.get("ts"))
+        updated = self.store.update_company_prices(group, clean, ts)
+        return {"group": group, "updated": updated}
 
     def _company_get(self, group: str, code: str) -> dict:
         company = self.store.get_company(group, code)
@@ -850,11 +913,8 @@ class DatabaseService:
     def _company_settle(self, app: AppAccount, code: str,
                         body: dict) -> dict:
         group = self._stock_group(body)
-        date = _str_field(body, "date", max_len=10)
-        try:
-            datetime.strptime(date, "%Y-%m-%d")
-        except ValueError:
-            raise BadRequest("date must be YYYY-MM-DD")
+        period = _parse_period(body.get("period") or body.get("date"))
+        date = period[:10]
         profit_cents = _int_field(body, "profit_cents")
         if profit_cents is None:
             raise BadRequest("profit_cents is required")
@@ -873,7 +933,8 @@ class DatabaseService:
 
             company = self._company_get(group, code)
 
-            existing = self.store.get_company_daily_result(group, code, date)
+            existing = self.store.get_company_period_result(
+                group, code, period)
             if existing is not None:
                 response = {
                     "company": self._company_view(company),
@@ -910,7 +971,7 @@ class DatabaseService:
                         group, name, amount, "company_dividend",
                         code, ts, app.id,
                         idempotency_key=f"company:dividend:{group}:{code}:"
-                                        f"{date}:{name}")
+                                        f"{period}:{name}")
                     allocated += amount
             if dividend_total > allocated:
                 cash_after += dividend_total - allocated
@@ -918,44 +979,54 @@ class DatabaseService:
                 self.store.credit_coin_cents(
                     group, company["owner"], salary, "company_salary",
                     code, ts, app.id,
-                    idempotency_key=f"company:salary:{group}:{code}:{date}")
+                    idempotency_key=f"company:salary:{group}:{code}:{period}")
 
             covered = 0
             if cash_after < 0:
                 deficit = -cash_after
+                covered_today = self.store.sum_company_cover_today(
+                    group, code, date)
                 owner = self.store.get_player(group, company["owner"])
                 owner_cents = int(owner.coin_cents) if owner else 0
-                covered = min(deficit, max(0, owner_cents // 10))
+                start_cents = owner_cents + covered_today
+                remaining_cap = max(
+                    0, start_cents // 10 - covered_today)
+                covered = min(deficit, remaining_cap)
                 if covered > 0:
                     self.store.credit_coin_cents(
                         group, company["owner"], -covered,
                         "company_loss_cover", code, ts, app.id,
-                        idempotency_key=f"company:loss:{group}:{code}:{date}")
+                        idempotency_key=f"company:loss:{group}:{code}:"
+                                        f"{period}")
                     cash_after += covered
                 if covered:
                     self.store.insert_company_event(
                         group, code, date, "owner_cover", -covered, ts)
 
+            prev = max(1, int(company["price_cents"]))
+            day_open = int(company["day_open_price_cents"] or 0)
+            if company["day_open_date"] != date or day_open <= 0:
+                day_open = prev
             if given_price is not None:
-                prev = max(1, int(company["price_cents"]))
-                low = max(1, prev * 80 // 100)
-                high = max(1, prev * 120 // 100)
-                price_after = max(low, min(high, given_price))
+                raw_price = given_price
             else:
-                price_after = _company_price_cents(
-                    int(company["price_cents"]), cash_after, total_shares,
-                    self.store.recent_company_profits(group, code, 3),
-                    f"{group}|{code}|{date}")
-            self.store.apply_company_settlement(
-                group, code, date, profit_cents, cash_after,
-                dividend_total, salary, price_after, ts)
+                raw_price = _company_theoretical_price(
+                    cash_after, total_shares,
+                    self.store.recent_company_daily_totals(group, code, 3),
+                    f"{group}|{code}|{period}")
+            price_after = _limit_company_price(
+                raw_price, prev, day_open, hourly=len(period) > 10)
+            self.store.apply_company_period_settlement(
+                group, code, period, date, profit_cents, cash_after,
+                dividend_total, salary, covered, price_after, day_open, ts)
             if cash_after < 0:
                 self.store.insert_company_event(
                     group, code, date, "bankruptcy", cash_after, ts)
                 self.store.delist_company(group, code, ts, app.id)
 
             company = self._company_get(group, code)
-            result = self.store.get_company_daily_result(group, code, date)
+            result = self.store.get_company_period_result(
+                group, code, period)
             response = {"company": self._company_view(company),
                         "result": result, "covered_cents": covered}
             self.store.put_stock_idempotent(key, app.id, req_hash,

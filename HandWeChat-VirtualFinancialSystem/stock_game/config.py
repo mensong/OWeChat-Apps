@@ -9,15 +9,15 @@ from pathlib import Path
 from typing import Optional
 
 DEFAULT_RULES = [
-    {"regex": r"^(股票帮助|炒股帮助)\s*$"},
-    {"regex": r"^(行情|报价)\s+\S{1,32}\s*$"},
-    {"regex": r"^(买入|买)\s+\S{1,32}\s+\d{1,7}\s*$"},
-    {"regex": r"^(卖出|卖)\s+\S{1,32}\s+\d{1,7}\s*$"},
+    {"regex": r"^(股票帮助|炒股帮助|金融帮助)\s*$"},
+    {"regex": r"^(行情|报价).*$"},
+    {"regex": r"^(买入|买).+$"},
+    {"regex": r"^(卖出|卖).+$"},
+    {"regex": r"^(清仓|一键卖出|全部卖出)\s*$"},
     {"regex": r"^(持仓|我的持仓|资产|我的资产|账户|我的账户)\s*$"},
-    {"regex": r"^(排行|排行榜|股票排行)\s*\d{0,2}\s*$"},
-    {"regex": r"^(注册公司|创建公司)\s+\S{1,16}\s*$"},
+    {"regex": r"^(注册公司|创建公司).+$"},
     {"regex": r"^公司列表\s*$"},
-    {"regex": r"^(我的公司|公司详情)\s*\S{0,16}\s*$"},
+    {"regex": r"^(我的公司|公司详情).*$"},
 ]
 
 
@@ -35,14 +35,18 @@ class AppConfig:
     database_token: str = ""
     database_token_env: str = "STOCK_GAME_DB_TOKEN"
     database_timeout_seconds: float = 1.5
-    welcome_coins: int = 1000
-    company_register_fee_coins: int = 500
-    company_cash_from_fee_coins: int = 300
+    welcome_coins: int = 3000
+    company_min_capital_coins: int = 500
+    company_max_capital_coins: int = 10000
+    company_register_burn_coins: int = 200
+    company_hourly_profit_percent: int = 5
     season_days: int = 7
-    max_trades_per_day: int = 50
+    max_trades_per_day: int = 200
     max_trade_amount_coins: int = 5000
     universe_path: str = "universe.json"
+    market_state_path: str = "data/market_state.json"
     tick_seconds: float = 5.0
+    market_save_interval_seconds: float = 60.0
     settle_interval_seconds: float = 60.0
     log_file: str = "data/logs/stock_game.log"
     log_level: str = "INFO"
@@ -86,23 +90,30 @@ class AppConfig:
         path = Path(self.log_file)
         return path if path.is_absolute() else base / path
 
+    def resolved_market_state_path(self) -> Path:
+        base = Path(getattr(self, "_base_dir", "."))
+        path = Path(self.market_state_path)
+        return path if path.is_absolute() else base / path
+
     def rules_value(self) -> list:
         return self.rules if self.rules is not None else DEFAULT_RULES
 
 
 _INT_FIELDS = {
-    "welcome_coins", "company_register_fee_coins",
-    "company_cash_from_fee_coins", "season_days", "max_trades_per_day",
-    "max_trade_amount_coins",
+    "welcome_coins", "company_min_capital_coins",
+    "company_max_capital_coins", "company_register_burn_coins",
+    "company_hourly_profit_percent",
+    "season_days", "max_trades_per_day", "max_trade_amount_coins",
 }
 _FLOAT_FIELDS = {
-    "database_timeout_seconds", "tick_seconds", "settle_interval_seconds",
+    "database_timeout_seconds", "tick_seconds",
+    "market_save_interval_seconds", "settle_interval_seconds",
     "reconnect_seconds",
 }
 _STR_FIELDS = {
     "gateway_url", "app_id", "app_token", "app_token_env", "database_url",
-    "database_token", "database_token_env", "universe_path", "log_file",
-    "log_level",
+    "database_token", "database_token_env", "universe_path",
+    "market_state_path", "log_file", "log_level",
 }
 
 
@@ -145,12 +156,18 @@ def _validate(config: AppConfig) -> None:
                  "max_trade_amount_coins"):
         if getattr(config, name) <= 0:
             raise ConfigError(f"{name} must be > 0")
-    if config.company_register_fee_coins <= 0:
-        raise ConfigError("company_register_fee_coins must be > 0")
-    if not 0 <= config.company_cash_from_fee_coins \
-            <= config.company_register_fee_coins:
+    if config.company_min_capital_coins <= 0:
+        raise ConfigError("company_min_capital_coins must be > 0")
+    if config.company_max_capital_coins < config.company_min_capital_coins:
         raise ConfigError(
-            "company_cash_from_fee_coins must be within registration fee")
+            "company_max_capital_coins must be >= company_min_capital_coins")
+    if not 0 <= config.company_register_burn_coins \
+            < config.company_min_capital_coins:
+        raise ConfigError(
+            "company_register_burn_coins must be in "
+            "[0, company_min_capital_coins)")
+    if not 1 <= config.company_hourly_profit_percent <= 100:
+        raise ConfigError("company_hourly_profit_percent must be in 1..100")
     for item in config.rules_value():
         regex = item.get("regex")
         if regex is not None:

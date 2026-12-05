@@ -249,7 +249,7 @@ curl "http://127.0.0.1:8101/api/v1/ledger/summary?group=888%E7%A7%8D%E7%94%B0%E5
 | POST | `/api/v1/companies/{code}/settle` | 每日结算（同日幂等） |
 | POST | `/api/v1/companies/{code}/delist` | 退市并清算持仓 |
 
-公司股票（`C0001`）与系统股票共用交易与持仓接口；买入扣流通股，卖出回补。
+公司股票（`C001`）与系统股票共用交易与持仓接口；买入扣流通股，卖出回补。
 完整字段与错误码见 `HandWeChat-VirtualFinancialSystem/docs/stock/api-contract.md`。
 
 ## 内部接口（WeChatBot 使用）
@@ -293,7 +293,7 @@ POST /api/v1/internal/tx/<id>/rollback
 | `stock_positions` / `stock_trades` | 股票持仓与成交 |
 | `stock_idempotency` | 股票/公司写接口幂等记录 |
 | `stock_rank_snapshots` | 股票总资产排行快照 |
-| `companies` / `company_daily_results` | 虚拟公司与每日结算 |
+| `companies` / `company_period_results` | 虚拟公司与每小时结算结果 |
 | `company_shareholders` / `company_events` | 公司股东与事件 |
 
 `players.coin_cents` 以分为单位保存金币，`coins = floor(coin_cents/100)`；

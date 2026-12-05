@@ -91,46 +91,54 @@ def main() -> int:
                 ensure("启动资金" in reply, f"{user} 首次使用未发启动金币：{reply}")
             for user in users:
                 account = db.account(GROUP, user)
-                ensure(account["player"]["coin_cents"] == 120000,
+                ensure(account["player"]["coin_cents"] == 320000,
                        f"{user} 余额错误：{account}")
-            print("开户：3 人首次指令自动开户，各 1200 金币")
+            print("开户：3 人首次指令自动开户，各 3200 金币")
 
-            reply = send("买入 MOCK001 10", "张三")
+            reply = send("买入F001-10", "张三")
             ensure("买入成功" in reply, reply)
             position = db.account(GROUP, "张三")["positions"][0]
             ensure(position["qty"] == 10, position)
 
-            reply = send("买入 MOCK002 20", "李四")
+            reply = send("买入F002-20", "李四")
             ensure("买入成功" in reply, reply)
-            print("交易：张三买入 MOCK001×10，李四买入 MOCK002×20")
+            print("交易：张三买入 F001×10，李四买入 F002×20")
 
-            reply = send("注册公司 云岭奶茶", "张三")
+            reply = send("注册公司云岭奶茶", "张三")
             ensure("注册成功" in reply, reply)
             company = db.companies(GROUP)["companies"][0]
-            ensure(company["code"] == "C0001", company)
+            ensure(company["code"] == "C001", company)
             ensure(company["cash_cents"] == 30000, company)
             print(f"公司：{company['code']} {company['name']} 现金 300 金币")
 
-            reply = send("买入 C0001 5", "王五")
+            reply = send("买入C001-5", "王五")
             ensure("买入成功" in reply, reply)
-            detail = db.company(GROUP, "C0001")["company"]
+            detail = db.company(GROUP, "C001")["company"]
             ensure(detail["float_shares"] == 395, detail)
-            print("公司股票：王五买入 C0001×5，流通股 395")
+            print("公司股票：王五买入 C001×5，流通股 395")
 
             settled = db.settle_company(
-                GROUP, "C0001", "2026-12-03", 3000,
-                f"company:settle:{GROUP}:C0001:2026-12-03",
+                GROUP, "C001", "2026-12-03-23", 3000,
+                f"company:settle:{GROUP}:C001:2026-12-03-23",
                 "2026-12-03T23:00:00+08:00")
             result = settled["result"]
             ensure(result["dividend_cents"] == 600, result)
             ensure(result["salary_cents"] == 300, result)
             owner = db.account(GROUP, "张三")
-            ensure(owner["player"]["coin_cents"] == 60100, owner)
-            print("结算：利润 30 金币 → 现金 323.40，老板余额 601 金币")
+            ensure(owner["player"]["coin_cents"] == 260150, owner)
+            print("结算：利润 30 金币 → 现金 323.40，老板余额 2601.50 金币")
 
-            reply = send("排行 3", "张三")
-            ensure("排行" in reply and "张三" in reply, reply)
-            print("排行：\n" + reply)
+            reply = send("卖出C001-600", "张三")
+            ensure("卖出成功" in reply, reply)
+            ensure("老板股 600 股" in reply, reply)
+            detail = db.company(GROUP, "C001")["company"]
+            ensure(detail["owner_shares"] == 0, detail)
+            ensure(detail["float_shares"] == 995, detail)
+            print("卖出：张三无流通股，600 股全部从老板股扣")
+
+            reply = send("资产", "张三")
+            ensure("总资产" in reply, reply)
+            print("资产：\n" + reply)
 
             health = db.health()
             ensure(health["stock_trades"] >= 3, health)

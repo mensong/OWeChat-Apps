@@ -215,6 +215,9 @@ CREATE TABLE IF NOT EXISTS companies (
   float_shares INTEGER NOT NULL DEFAULT 400,
   cash_cents   INTEGER NOT NULL,
   price_cents  INTEGER NOT NULL,
+  capital_cents INTEGER NOT NULL DEFAULT 50000,
+  day_open_price_cents INTEGER NOT NULL DEFAULT 0,
+  day_open_date TEXT,
   status       TEXT    NOT NULL DEFAULT 'active'
                        CHECK (status IN ('active', 'delisted')),
   created_at   TEXT    NOT NULL,
@@ -233,6 +236,20 @@ CREATE TABLE IF NOT EXISTS company_daily_results (
   price_after_cents INTEGER NOT NULL,
   created_at        TEXT    NOT NULL,
   PRIMARY KEY (group_key, code, date)
+);
+
+CREATE TABLE IF NOT EXISTS company_period_results (
+  group_key         TEXT    NOT NULL,
+  code              TEXT    NOT NULL,
+  period            TEXT    NOT NULL,
+  profit_cents      INTEGER NOT NULL,
+  cash_after_cents  INTEGER NOT NULL,
+  dividend_cents    INTEGER NOT NULL,
+  salary_cents      INTEGER NOT NULL,
+  cover_cents       INTEGER NOT NULL DEFAULT 0,
+  price_after_cents INTEGER NOT NULL,
+  created_at        TEXT    NOT NULL,
+  PRIMARY KEY (group_key, code, period)
 );
 
 CREATE TABLE IF NOT EXISTS company_shareholders (
@@ -275,6 +292,8 @@ CREATE INDEX IF NOT EXISTS idx_companies_owner
   ON companies(group_key, owner, status);
 CREATE INDEX IF NOT EXISTS idx_company_events_code
   ON company_events(group_key, code, date);
+CREATE INDEX IF NOT EXISTS idx_company_period_results_code
+  ON company_period_results(group_key, code, period);
 """
 
 
@@ -320,6 +339,7 @@ class Store:
                 self._conn.executescript(_SCHEMA_TABLES)
                 self._migrate_columns()
                 self._conn.executescript(_SCHEMA_INDEXES)
+                self._migrate_stock_codes()
                 self._init_settings(settings or {})
             self._settings = self._read_settings()
 
@@ -355,6 +375,58 @@ class Store:
         self._conn.execute(
             "UPDATE players SET coin_cents = coins * 100 "
             "WHERE coin_cents IS NULL OR (coin_cents = 0 AND coins > 0)")
+        add("companies", "capital_cents",
+            "capital_cents INTEGER NOT NULL DEFAULT 50000")
+        add("companies", "day_open_price_cents",
+            "day_open_price_cents INTEGER NOT NULL DEFAULT 0")
+        add("companies", "day_open_date", "day_open_date TEXT")
+        # 旧按日结算结果并入按小时周期表，保留历史。
+        self._conn.execute(
+            """INSERT OR IGNORE INTO company_period_results
+               (group_key, code, period, profit_cents, cash_after_cents,
+                dividend_cents, salary_cents, cover_cents,
+                price_after_cents, created_at)
+               SELECT group_key, code, date, profit_cents, cash_after_cents,
+                      dividend_cents, salary_cents, 0, price_after_cents,
+                      created_at
+               FROM company_daily_results""")
+
+    def _migrate_stock_codes(self) -> None:
+        """把旧的长代码迁移为短代码：MOCK001→F001，C0001→C001。"""
+        with self.transaction():
+            self._conn.execute(
+                "UPDATE OR IGNORE stock_positions "
+                "SET code='F'||substr(code, 5) WHERE code LIKE 'MOCK%'")
+            self._conn.execute(
+                "UPDATE stock_trades "
+                "SET code='F'||substr(code, 5) WHERE code LIKE 'MOCK%'")
+            rows = self._conn.execute(
+                "SELECT group_key, code FROM companies "
+                "WHERE code LIKE 'C%' AND length(code) > 4").fetchall()
+            for row in rows:
+                old = row["code"]
+                try:
+                    number = int(old[1:])
+                except ValueError:
+                    continue
+                new = f"C{number:03d}"
+                if new == old:
+                    continue
+                exists = self._conn.execute(
+                    "SELECT 1 FROM companies WHERE group_key=? AND code=?",
+                    (row["group_key"], new)).fetchone()
+                if exists is not None:
+                    continue
+                for table in ("company_shareholders", "company_daily_results",
+                              "company_period_results", "company_events",
+                              "stock_positions", "stock_trades"):
+                    self._conn.execute(
+                        f"UPDATE OR IGNORE {table} SET code=? "
+                        f"WHERE group_key=? AND code=?",
+                        (new, row["group_key"], old))
+                self._conn.execute(
+                    "UPDATE companies SET code=? WHERE group_key=? AND code=?",
+                    (new, row["group_key"], old))
 
     def _init_settings(self, settings: dict) -> None:
         _validate_settings({**DEFAULT_SETTINGS, **settings})
@@ -1656,7 +1728,9 @@ class Store:
                           qty: int, price_cents: int,
                           dispatch_id: Optional[str], ts_iso: str,
                           app_id: str,
-                          company_code: Optional[str] = None) -> dict:
+                          company_code: Optional[str] = None,
+                          impact_cents: Optional[int] = None,
+                          owner_impact_cents: Optional[int] = None) -> dict:
         """单事务内完成成交、持仓与金币变动；返回新余额和持仓。"""
         with self.transaction():
             player = self._conn.execute(
@@ -1671,6 +1745,8 @@ class Store:
             qty0 = pos["qty"] if pos else 0
             cost0 = pos["cost_cents"] if pos else 0
             amount = qty * price_cents
+            owner_qty = 0
+            float_qty = qty
 
             if side == "buy":
                 if cents < amount:
@@ -1683,34 +1759,80 @@ class Store:
                         raise StockError("COMPANY_DELISTED", "公司已退市")
                     if company["float_shares"] < qty:
                         raise StockError("INSUFFICIENT_FLOAT", "流通股不足")
-                    impact = max(1, int(company["price_cents"]) * 5 // 1000)
+                    impact = impact_cents if impact_cents is not None \
+                        else max(1, int(price_cents) * 5 // 1000)
                     self._conn.execute(
                         "UPDATE companies SET float_shares=float_shares-?, "
-                        "price_cents=price_cents+?, updated_at=? "
+                        "price_cents=?, updated_at=? "
                         "WHERE group_key=? AND code=?",
-                        (qty, impact, ts_iso, group, company_code),
+                        (qty, int(price_cents) + impact, ts_iso, group,
+                         company_code),
                     )
                 new_cents = cents - amount
                 new_qty = qty0 + qty
                 new_cost = cost0 + amount
             elif side == "sell":
-                if qty0 < qty:
-                    raise StockError("INSUFFICIENT_POSITION", "持仓不足")
+                owner_qty = 0
+                float_qty = qty
+                impact = impact_cents
                 if company_code:
                     company = self._company_row(group, company_code)
                     if company is None:
                         raise StockError("UNKNOWN_CODE", "股票不存在")
                     if company["status"] != "active":
                         raise StockError("COMPANY_DELISTED", "公司已退市")
-                    impact = max(1, int(company["price_cents"]) * 5 // 1000)
+                    if qty0 < qty:
+                        if company["owner"] != name:
+                            raise StockError(
+                                "INSUFFICIENT_POSITION", "持仓不足")
+                        owner_qty = qty - qty0
+                        if owner_qty > int(company["owner_shares"]):
+                            raise StockError(
+                                "INSUFFICIENT_POSITION",
+                                f"持仓不足：流通股 {qty0} 股，"
+                                f"老板股 {company['owner_shares']} 股")
+                        float_qty = qty0
+                        impact = owner_impact_cents
+                    else:
+                        float_qty = qty
+                    if impact is None:
+                        impact = max(1, int(price_cents) * 5 // 1000)
+                    new_price = max(1, int(price_cents) - impact)
                     self._conn.execute(
-                        "UPDATE companies SET float_shares=float_shares+?, "
-                        "price_cents=MAX(1, price_cents-?), updated_at=? "
-                        "WHERE group_key=? AND code=?",
-                        (qty, impact, ts_iso, group, company_code),
+                        """UPDATE companies
+                           SET owner_shares=owner_shares-?,
+                               float_shares=float_shares+?,
+                               price_cents=?, updated_at=?
+                           WHERE group_key=? AND code=?""",
+                        (owner_qty, qty, new_price, ts_iso, group,
+                         company_code),
                     )
+                    if owner_qty > 0:
+                        holder = self._conn.execute(
+                            "SELECT shares FROM company_shareholders "
+                            "WHERE group_key=? AND code=? AND name=?",
+                            (group, company_code, name),
+                        ).fetchone()
+                        if holder is not None:
+                            shares = int(holder["shares"]) - owner_qty
+                            if shares <= 0:
+                                self._conn.execute(
+                                    "DELETE FROM company_shareholders "
+                                    "WHERE group_key=? AND code=? AND name=?",
+                                    (group, company_code, name),
+                                )
+                            else:
+                                self._conn.execute(
+                                    "UPDATE company_shareholders "
+                                    "SET shares=?, updated_at=? "
+                                    "WHERE group_key=? AND code=? AND name=?",
+                                    (shares, ts_iso, group, company_code,
+                                     name),
+                                )
+                elif qty0 < qty:
+                    raise StockError("INSUFFICIENT_POSITION", "持仓不足")
                 new_cents = cents + amount
-                new_qty = qty0 - qty
+                new_qty = qty0 - float_qty
                 new_cost = 0 if new_qty == 0 else cost0 * new_qty // qty0
             else:
                 raise ValueError("side must be buy or sell")
@@ -1756,9 +1878,15 @@ class Store:
             if new_qty > 0:
                 position = {"code": code, "qty": new_qty,
                             "cost_cents": new_cost}
-        return {"trade": {"side": side, "qty": qty,
-                          "price_cents": price_cents,
-                          "amount_cents": amount},
+            trade = {"side": side, "qty": qty,
+                     "price_cents": price_cents,
+                     "amount_cents": amount,
+                     "owner_qty": owner_qty,
+                     "float_qty": float_qty}
+            if company_code:
+                trade["company"] = dict(
+                    self._company_row(group, company_code))
+        return {"trade": trade,
                 "player": {"coins": new_coins, "coin_cents": new_cents},
                 "position": position}
 
@@ -1791,7 +1919,8 @@ class Store:
     def _company_row(self, group: str, code: str):
         return self._conn.execute(
             "SELECT group_key, code, name, owner, total_shares, owner_shares, "
-            "float_shares, cash_cents, price_cents, status, created_at, "
+            "float_shares, cash_cents, price_cents, capital_cents, "
+            "day_open_price_cents, day_open_date, status, created_at, "
             "updated_at FROM companies WHERE group_key=? AND code=?",
             (group, code),
         ).fetchone()
@@ -1801,6 +1930,20 @@ class Store:
             row = self._company_row(group, code)
         return None if row is None else dict(row)
 
+    def update_company_prices(self, group: str, rows: list[dict],
+                              ts_iso: str) -> int:
+        with self.transaction():
+            updated = 0
+            for row in rows:
+                cursor = self._conn.execute(
+                    "UPDATE companies SET price_cents=?, updated_at=? "
+                    "WHERE group_key=? AND code=? AND status='active'",
+                    (int(row["price_cents"]), ts_iso, group,
+                     str(row["code"])),
+                )
+                updated += cursor.rowcount
+        return updated
+
     def list_companies(self, group: str, active_only: bool = False) -> list[dict]:
         where = "group_key=?"
         if active_only:
@@ -1809,6 +1952,7 @@ class Store:
             rows = self._conn.execute(
                 f"""SELECT group_key, code, name, owner, total_shares,
                            owner_shares, float_shares, cash_cents, price_cents,
+                           capital_cents, day_open_price_cents, day_open_date,
                            status, created_at, updated_at
                     FROM companies WHERE {where}
                     ORDER BY price_cents DESC, code ASC""",
@@ -1822,6 +1966,7 @@ class Store:
             row = self._conn.execute(
                 """SELECT group_key, code, name, owner, total_shares,
                           owner_shares, float_shares, cash_cents, price_cents,
+                          capital_cents, day_open_price_cents, day_open_date,
                           status, created_at, updated_at
                    FROM companies
                    WHERE group_key=? AND owner=? AND status='active'
@@ -1841,11 +1986,13 @@ class Store:
                 highest = max(highest, int(row["code"][1:]))
             except (TypeError, ValueError):
                 continue
-        return f"C{highest + 1:04d}"
+        return f"C{highest + 1:03d}"
 
     def create_company(self, group: str, owner: str, name: str,
-                       fee_cents: int, cash_cents: int,
+                       capital_cents: int, cash_cents: int,
                        ts_iso: str, app_id: str) -> dict:
+        if capital_cents <= 0 or not 0 <= cash_cents <= capital_cents:
+            raise ValueError("invalid company capital")
         with self.transaction():
             if self.find_company_by_owner(group, owner) is not None:
                 raise StockError("COMPANY_LIMIT", "每群每人限 1 家公司")
@@ -1854,20 +2001,22 @@ class Store:
                 "WHERE group_key=? AND name=?",
                 (group, owner),
             ).fetchone()
-            if player is None or self._cents_of(player) < fee_cents:
+            if player is None or self._cents_of(player) < capital_cents:
                 raise StockError("INSUFFICIENT_COINS", "金币不足")
             code = self.next_company_code(group)
             self.credit_coin_cents(
-                group, owner, -fee_cents, "company_register", None,
+                group, owner, -capital_cents, "company_register", None,
                 ts_iso, app_id)
             self._conn.execute(
                 """INSERT INTO companies
                    (group_key, code, name, owner, total_shares, owner_shares,
-                    float_shares, cash_cents, price_cents, status,
+                    float_shares, cash_cents, price_cents, capital_cents,
+                    day_open_price_cents, day_open_date, status,
                     created_at, updated_at)
-                   VALUES (?, ?, ?, ?, 1000, 600, 400, ?, 100, 'active',
-                           ?, ?)""",
-                (group, code, name, owner, cash_cents, ts_iso, ts_iso),
+                   VALUES (?, ?, ?, ?, 1000, 600, 400, ?, 100, ?, 100, ?,
+                           'active', ?, ?)""",
+                (group, code, name, owner, cash_cents, capital_cents,
+                 ts_iso[:10], ts_iso, ts_iso),
             )
             self._conn.execute(
                 """INSERT INTO company_shareholders
@@ -1899,68 +2048,88 @@ class Store:
             ).fetchall()
         return [dict(r) for r in rows]
 
-    def get_company_daily_result(self, group: str, code: str,
-                                 date: str) -> Optional[dict]:
+    def get_company_period_result(self, group: str, code: str,
+                                  period: str) -> Optional[dict]:
         with self._lock:
             row = self._conn.execute(
-                """SELECT group_key, code, date, profit_cents,
+                """SELECT group_key, code, period, profit_cents,
                           cash_after_cents, dividend_cents, salary_cents,
-                          price_after_cents, created_at
-                   FROM company_daily_results
-                   WHERE group_key=? AND code=? AND date=?""",
-                (group, code, date),
+                          cover_cents, price_after_cents, created_at
+                   FROM company_period_results
+                   WHERE group_key=? AND code=? AND period=?""",
+                (group, code, period),
             ).fetchone()
         return None if row is None else dict(row)
 
-    def recent_company_profits(self, group: str, code: str,
-                               limit: int = 3) -> list[int]:
+    def recent_company_daily_totals(self, group: str, code: str,
+                                    days: int = 3) -> list[int]:
         with self._lock:
             rows = self._conn.execute(
-                """SELECT profit_cents FROM company_daily_results
+                """SELECT substr(period, 1, 10) AS day,
+                          SUM(profit_cents) AS profit
+                   FROM company_period_results
                    WHERE group_key=? AND code=?
-                   ORDER BY date DESC LIMIT ?""",
-                (group, code, limit),
+                   GROUP BY day ORDER BY day DESC LIMIT ?""",
+                (group, code, days),
             ).fetchall()
-        return [r["profit_cents"] for r in rows]
+        return [r["profit"] for r in rows]
 
     def recent_company_results(self, group: str, code: str,
                                limit: int = 3) -> list[dict]:
         with self._lock:
             rows = self._conn.execute(
-                """SELECT date, profit_cents, cash_after_cents,
-                          dividend_cents, salary_cents, price_after_cents
-                   FROM company_daily_results
+                """SELECT period, profit_cents, cash_after_cents,
+                          dividend_cents, salary_cents, cover_cents,
+                          price_after_cents
+                   FROM company_period_results
                    WHERE group_key=? AND code=?
-                   ORDER BY date DESC LIMIT ?""",
+                   ORDER BY period DESC LIMIT ?""",
                 (group, code, limit),
             ).fetchall()
         return [dict(r) for r in rows]
 
-    def apply_company_settlement(self, group: str, code: str, date: str,
-                                 profit_cents: int, cash_after_cents: int,
-                                 dividend_cents: int, salary_cents: int,
-                                 price_after_cents: int,
-                                 ts_iso: str) -> None:
+    def sum_company_cover_today(self, group: str, code: str,
+                                date: str) -> int:
+        with self._lock:
+            row = self._conn.execute(
+                """SELECT COALESCE(SUM(cover_cents), 0) AS total
+                   FROM company_period_results
+                   WHERE group_key=? AND code=? AND substr(period, 1, 10)=?""",
+                (group, code, date),
+            ).fetchone()
+        return int(row["total"])
+
+    def apply_company_period_settlement(
+            self, group: str, code: str, period: str, date: str,
+            profit_cents: int, cash_after_cents: int,
+            dividend_cents: int, salary_cents: int, cover_cents: int,
+            price_after_cents: int, day_open_price_cents: int,
+            ts_iso: str) -> None:
         with self.transaction():
             self._conn.execute(
                 """UPDATE companies
-                   SET cash_cents=?, price_cents=?, updated_at=?
+                   SET cash_cents=?, price_cents=?, day_open_price_cents=?,
+                       day_open_date=?, updated_at=?
                    WHERE group_key=? AND code=?""",
-                (cash_after_cents, price_after_cents, ts_iso, group, code),
+                (cash_after_cents, price_after_cents, day_open_price_cents,
+                 date, ts_iso, group, code),
             )
             self._conn.execute(
-                """INSERT INTO company_daily_results
-                   (group_key, code, date, profit_cents, cash_after_cents,
-                    dividend_cents, salary_cents, price_after_cents, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                   ON CONFLICT(group_key, code, date) DO UPDATE SET
+                """INSERT INTO company_period_results
+                   (group_key, code, period, profit_cents, cash_after_cents,
+                    dividend_cents, salary_cents, cover_cents,
+                    price_after_cents, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(group_key, code, period) DO UPDATE SET
                      profit_cents=excluded.profit_cents,
                      cash_after_cents=excluded.cash_after_cents,
                      dividend_cents=excluded.dividend_cents,
                      salary_cents=excluded.salary_cents,
+                     cover_cents=excluded.cover_cents,
                      price_after_cents=excluded.price_after_cents""",
-                (group, code, date, profit_cents, cash_after_cents,
-                 dividend_cents, salary_cents, price_after_cents, ts_iso),
+                (group, code, period, profit_cents, cash_after_cents,
+                 dividend_cents, salary_cents, cover_cents,
+                 price_after_cents, ts_iso),
             )
 
     def insert_company_event(self, group: str, code: str, date: str,

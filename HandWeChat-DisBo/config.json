@@ -11,7 +11,7 @@
   "late_bet_grace_seconds": 10,
   "pin_hold_seconds": 90,
   "min_bet": 1,
-  "max_bet": 500,
+  "max_bet": 2000,
   "send_retry_attempts": 3,
   "send_retry_backoff_seconds": 1.0,
   "seen_message_limit": 1000,

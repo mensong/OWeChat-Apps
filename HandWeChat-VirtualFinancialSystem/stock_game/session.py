@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import logging
+import re
 import time
 from typing import Optional
 
@@ -12,6 +13,7 @@ from handwechat_gateway_sdk import (ChatInfo, Decision, Offer, PinInfo,
 
 from . import company as company_rules
 from . import replies
+from .chart import render_kline
 from .commands import Command, parse_command
 from .config import AppConfig
 from .db_client import DbClient, DbError, DbUnavailable
@@ -19,23 +21,26 @@ from .idempotency import register_key, settle_key, trade_key, welcome_key
 from .market import MarketEngine
 from .rate_limit import RateLimiter
 from .universe import Universe
-from .util import fmt_coins, normalize_name, normalize_title, now_iso, today
+from .util import (current_period, fmt_coins, normalize_name,
+                   normalize_title, now_iso)
 
 LOG = logging.getLogger("stock_game.session")
 _DB_TIME = contextvars.ContextVar("stock_db_time", default=0.0)
 
 HELP_TEXT = "\n".join([
     "【模拟炒股 · 指令】",
-    "行情 / 行情 代码：看指数与个股",
-    "买入 代码 数量：按市价买入",
-    "卖出 代码 数量：按市价卖出",
+    "行情：看本群指数、系统股和公司股",
+    "行情F001：看单只股票或公司",
+    "买入F001-100：按市价买入 100 股",
+    "卖出C001-5：按市价卖出 5 股；老板持股不足时自动从固定股扣",
+    "清仓：一键卖出全部流通持仓",
     "持仓 / 资产：查看持仓与总资产",
-    "排行 10：总资产排行榜",
-    "注册公司 名称：500 金币开虚拟公司",
-    "公司列表 / 我的公司 / 公司详情 C0001",
+    "注册公司云岭奶茶1000：开公司，资金 500~10000（默认 500）",
+    "公司列表 / 我的公司 / 公司详情C001",
     "",
+    "股票可用代码、名称或别名，例如「买入云岭-100」。",
     "首次发送任意炒股指令会自动开户，并赠送启动金币。",
-    "规则：买入加价 0.5%，卖出减价 0.5%；每笔成交额上限 5000 金币。",
+    "规则：买卖各 0.02% 手续费；冲击按成交额比例，最高 0.15%。",
 ])
 
 
@@ -54,6 +59,7 @@ class StockSession:
         self._seen: dict[str, None] = {}
         self._opened: set[tuple[str, str]] = set()
         self._settled: set[tuple[str, str, str]] = set()
+        self._settled_period = ""
 
     # ---------- gateway callbacks ----------
 
@@ -157,13 +163,13 @@ class StockSession:
             decision = await self._trade(offer, chat, name, command, ts)
         elif kind == "portfolio":
             decision = await self._portfolio(offer, chat, name)
+        elif kind == "clear_positions":
+            decision = await self._clear_positions(offer, chat, name, ts)
         elif kind == "assets":
             decision = await self._assets(offer, chat, name)
-        elif kind == "rank":
-            decision = await self._rank(offer, chat, command.arg)
         elif kind == "register_company":
             decision = await self._register_company(
-                offer, chat, name, command.arg, ts)
+                offer, chat, name, command.arg, command.amount, ts)
         elif kind == "companies":
             decision = await self._companies(offer, chat)
         elif kind == "my_company":
@@ -228,12 +234,57 @@ class StockSession:
         return replies.consume(offer, [
             "账户初始化失败，请稍后再试。"])
 
+    def _ticks_per_candle(self) -> int:
+        return max(
+            1, int(round(600.0 / max(0.1, self.config.tick_seconds))))
+
+    def _max_candles(self) -> int:
+        candle_seconds = max(
+            1.0, self.config.tick_seconds * self._ticks_per_candle())
+        return max(1, int(round(86400.0 / candle_seconds)))
+
+    def _reply_with_chart(self, offer: Offer, lines: list[str],
+                          points: list[tuple[int, float]], title: str,
+                          subtitle: str, image_name: str,
+                          value_kind: str) -> Decision:
+        try:
+            image = render_kline(
+                points, title, subtitle, value_kind=value_kind,
+                ticks_per_candle=self._ticks_per_candle(),
+                max_candles=self._max_candles())
+        except Exception:
+            self.logger.exception("K 线图生成失败")
+            image = None
+        if image is None:
+            return replies.consume(offer, lines)
+        try:
+            return replies.consume_with_image(
+                offer, lines, image, image_name)
+        except Exception:
+            self.logger.exception("K 线图发送失败")
+            return replies.consume(offer, lines)
+
     def _company_price_map(self, companies: list[dict]) -> dict[str, int]:
         return {c["code"]: int(c["price_cents"]) for c in companies}
 
     async def _load_companies(self, chat: str) -> list[dict]:
         data = await self._call(self.db.companies, chat, False)
-        return data.get("companies") or []
+        companies = data.get("companies") or []
+        self.market.sync_companies(chat, companies)
+        return companies
+
+    def _market_company(self, chat: str, company: dict) -> dict:
+        code = company["code"]
+        price = self.market.price(chat, code)
+        if price <= 0:
+            return company
+        merged = dict(company)
+        merged["price_cents"] = price
+        merged["market_cap_cents"] = price * int(company["total_shares"])
+        day_open = self.market.ensure_chat(chat).day_open.get(code)
+        if day_open:
+            merged["day_open_price_cents"] = day_open
+        return merged
 
     async def _resolve_target(self, chat: str, text: str
                               ) -> Optional[tuple[str, str, str, int, bool]]:
@@ -248,9 +299,11 @@ class StockSession:
         for company in companies:
             if company["code"].upper() == key \
                     or company["name"].strip().upper() == key:
+                price = self.market.price(chat, company["code"])
+                if price <= 0:
+                    price = int(company["price_cents"])
                 return ("company", company["code"], company["name"],
-                        int(company["price_cents"]),
-                        company["status"] == "active")
+                        price, company["status"] == "active")
         return None
 
     # ---------- quote ----------
@@ -258,23 +311,63 @@ class StockSession:
     async def _quote(self, offer: Offer, chat: str, arg: str) -> Decision:
         if not arg:
             market = self.market.ensure_chat(chat)
+            if market.tick_no == 0:
+                # 重启后第一次行情：先 tick 一次，避免整屏都是 0.00%。
+                market = self.market.tick(chat)
+            try:
+                companies = await self._load_companies(chat)
+            except DbError:
+                companies = None
             index = market.index
             change = (index - 1000.0) / 1000.0 * 100.0
-            lines = [f"【本群指数】{index:.2f}（{change:+.2f}%）"]
+            index_1m = self.market.index_change_pct_1m(chat)
+            lines = [f"【本群指数】{index:.2f}"
+                     f"（{change:+.2f}%｜1分 {index_1m:+.2f}%）"]
             for stock in self.universe.stocks[:8]:
                 price = market.prices.get(stock.code, stock.base_price_cents)
                 pct = self.market.change_pct(chat, stock.code)
+                pct_1m = self.market.change_pct_1m(chat, stock.code)
                 lines.append(
                     f"{stock.code} {stock.name}：{fmt_coins(price)}"
-                    f"（{pct:+.2f}%）")
-            lines.append("发送「行情 代码」查看个股；"
-                         "公司股票用「行情 C0001」。")
-            return replies.consume(offer, lines)
+                    f"（{pct:+.2f}%｜1分 {pct_1m:+.2f}%）")
+
+            if companies is None:
+                lines.append("公司行情暂不可用。")
+            else:
+                active = [c for c in companies
+                          if c.get("status") == "active"]
+                if active:
+                    lines.append("")
+                    lines.append("【本群公司】")
+                    for company in active[:10]:
+                        price = self.market.price(chat, company["code"])
+                        if price <= 0:
+                            price = int(company["price_cents"])
+                        pct = self.market.change_pct(chat, company["code"])
+                        pct_1m = self.market.change_pct_1m(
+                            chat, company["code"])
+                        lines.append(
+                            f"{company['code']} {company['name']}："
+                            f"{fmt_coins(price)} 金币"
+                            f"（{pct:+.2f}%｜1分 {pct_1m:+.2f}%）")
+                    if len(active) > 10:
+                        lines.append(
+                            f"…共 {len(active)} 家，发送「公司列表」查看全部。")
+
+            lines.append("发送「行情F001」查看个股；"
+                         "公司股票用「行情C001」。")
+            lines.append("公司股票已计入本群指数。")
+            return self._reply_with_chart(
+                offer, lines, self.market.index_history_for(chat),
+                "本群指数",
+                f"指数 {index:.2f}（{change:+.2f}%）｜今日 K 线",
+                "index.png", "index")
 
         stock = self.universe.resolve(arg)
         if stock is not None:
             price = self.market.price(chat, stock.code)
             pct = self.market.change_pct(chat, stock.code)
+            pct_1m = self.market.change_pct_1m(chat, stock.code)
             history = self.market.history_for(chat, stock.code)
             day_prices = [p for _, p in history]
             high = max(day_prices) if day_prices else price
@@ -282,29 +375,73 @@ class StockSession:
             status = "正常交易" if stock.enabled else "已停用"
             lines = [
                 f"【{stock.code} {stock.name}】{stock.industry}",
-                f"现价：{fmt_coins(price)} 金币（{pct:+.2f}%）",
+                f"现价：{fmt_coins(price)} 金币"
+                f"（{pct:+.2f}%｜1分 {pct_1m:+.2f}%）",
                 f"日内：{fmt_coins(low)} ~ {fmt_coins(high)}"
                 f"｜状态：{status}",
                 f"参考价：{fmt_coins(stock.base_price_cents)}",
             ]
-            return replies.consume(offer, lines)
+            return self._reply_with_chart(
+                offer, lines, history,
+                f"{stock.code} {stock.name}",
+                f"现价 {fmt_coins(price)} 金币（{pct:+.2f}%）｜今日 K 线",
+                f"{stock.code}.png", "price")
 
         target = await self._resolve_target(chat, arg)
         if target is None:
             return replies.consume(offer, [f"找不到股票或公司：{arg}"])
         _, code, _, _, _ = target
         data = await self._call(self.db.company, chat, code)
-        return replies.consume(offer, self._company_lines(data["company"]))
+        company = self._market_company(chat, data["company"])
+        company_price = int(company["price_cents"])
+        company_pct = self.market.change_pct(chat, code)
+        company_1m = self.market.change_pct_1m(chat, code)
+        return self._reply_with_chart(
+            offer, self._company_lines(company),
+            self.market.history_for(chat, code),
+            f"{code} {company['name']}",
+            f"现价 {fmt_coins(company_price)} 金币"
+            f"（{company_pct:+.2f}%｜1分 {company_1m:+.2f}%）｜今日 K 线",
+            f"{code}.png", "price")
+
+    async def _split_reference_qty(self, chat: str,
+                                   raw: str) -> Optional[tuple[str, int]]:
+        """把「代码/名称+数量」拆开，例如 F001-100 或 F00110 → F001 + 100/10。"""
+        if not raw:
+            return None
+        companies = await self._load_companies(chat)
+        references = set()
+        for company in companies:
+            references.add(company["code"].upper())
+            references.add(company["name"].upper())
+        for index in range(len(raw) - 1, 0, -1):
+            reference, qty_text = raw[:index], raw[index:]
+            if not qty_text.isdigit():
+                continue
+            qty = int(qty_text)
+            if qty <= 0:
+                continue
+            if self.universe.resolve(reference) is not None \
+                    or reference.upper() in references:
+                return reference, qty
+        return None
 
     # ---------- trading ----------
 
     async def _trade(self, offer: Offer, chat: str, name: str,
                      command: Command, ts: str) -> Decision:
-        if command.qty <= 0:
-            return replies.consume(offer, ["数量必须是正整数。"])
-        target = await self._resolve_target(chat, command.arg)
+        reference = command.arg
+        qty = command.qty
+        if qty <= 0:
+            split = await self._split_reference_qty(chat, reference)
+            if split is None:
+                return replies.consume(offer, [
+                    "格式：买入/卖出 代码-数量，"
+                    "例如「买入F001-100」。"])
+            reference, qty = split
+        target = await self._resolve_target(chat, reference)
         if target is None:
-            return replies.consume(offer, [f"找不到股票或公司：{command.arg}"])
+            return replies.consume(offer, [f"找不到股票或公司：{reference}"])
         kind, code, display, price, tradable = target
         if not tradable:
             return replies.consume(offer, [f"{code} {display} 当前不可交易。"])
@@ -312,11 +449,12 @@ class StockSession:
             return replies.consume(offer, [f"{code} 暂无有效报价。"])
 
         if command.kind == "buy":
-            exec_price = (price * 1005 + 999) // 1000
+            exec_price = (price * 10002 + 9999) // 10000
         else:
-            exec_price = max(1, price * 995 // 1000)
-        amount = command.qty * exec_price
-        if amount > self.config.max_trade_amount_coins * 100:
+            exec_price = max(1, price * 9998 // 10000)
+        amount = qty * exec_price
+        if amount > self.config.max_trade_amount_coins * 100 \
+                and not (command.kind == "sell" and kind == "company"):
             return replies.consume(offer, [
                 f"单笔成交额不能超过 "
                 f"{self.config.max_trade_amount_coins} 金币（当前 "
@@ -337,10 +475,22 @@ class StockSession:
 
         dispatch = offer.dispatch_id or offer.offer_id
         key = trade_key(chat, dispatch)
+        max_amount = self.config.max_trade_amount_coins * 100
+        impact = max(1, (exec_price * 15 * amount
+                         + 5000 * max_amount) // (10000 * max_amount))
+        owner_impact = max(1, (exec_price * qty * 2 + 30000) // 60000)
         result = await self._call(
-            self.db.trade, chat, name, code, command.kind, command.qty,
-            exec_price, dispatch, key, ts)
+            self.db.trade, chat, name, code, command.kind, qty,
+            exec_price, dispatch, key, ts, impact, owner_impact)
         trade = result["trade"]
+        owner_qty = int(trade.get("owner_qty") or 0)
+        used_impact = owner_impact if owner_qty > 0 else impact
+        if command.kind == "buy":
+            new_company_price = int(trade["price_cents"]) + impact
+        else:
+            new_company_price = max(
+                1, int(trade["price_cents"]) - used_impact)
+        self.market.apply_trade_price(chat, code, new_company_price)
         player = result["player"]
         position = result.get("position")
         verb = "买入" if command.kind == "buy" else "卖出"
@@ -350,14 +500,94 @@ class StockSession:
             f"成交额：{fmt_coins(trade['amount_cents'])} 金币",
             f"余额：{fmt_coins(player['coin_cents'])} 金币",
         ]
+        if owner_qty > 0:
+            float_qty = int(trade.get("float_qty") or 0)
+            company = trade.get("company") or {}
+            lines.insert(
+                1, f"其中：流通股 {float_qty} 股、老板股 {owner_qty} 股")
+            lines.append(
+                f"老板持股：{company.get('owner_shares')} 股｜"
+                f"流通股：{company.get('float_shares')} 股")
+            if int(company.get("owner_shares") or 0) == 0:
+                lines.append("老板股已全部转为流通股。")
+        current_price = self.market.price(chat, code) \
+            or int(trade["price_cents"])
         if position:
+            float_pnl = int(position["qty"]) * current_price \
+                - int(position["cost_cents"])
             lines.append(
                 f"持仓：{position['qty']} 股｜成本 "
                 f"{fmt_coins(position['cost_cents'])} 金币")
+            lines.append(
+                f"当前价：{fmt_coins(current_price)} 金币｜浮动盈亏："
+                f"{fmt_coins(float_pnl)} 金币")
         else:
             lines.append("持仓：已清空")
-        if kind == "company":
-            lines.append("公司股票会从流通股中成交。")
+            lines.append(f"当前价：{fmt_coins(current_price)} 金币")
+        if kind == "company" and owner_qty == 0:
+            lines.append("公司股票从流通股中成交。")
+        return replies.consume(offer, lines)
+
+    async def _clear_positions(self, offer: Offer, chat: str, name: str,
+                               ts: str) -> Decision:
+        account = await self._account(chat, name)
+        if account is None:
+            return self._need_account_reply(offer)
+        positions = account.get("positions") or []
+        if not positions:
+            return replies.consume(offer, ["当前没有持仓。"])
+        remaining = self.config.max_trades_per_day \
+            - int(account.get("trades_today", 0))
+        if remaining <= 0:
+            return replies.consume(offer, [
+                f"今日交易已达 {self.config.max_trades_per_day} 次上限，"
+                "明天再来。"])
+        targets = positions[:remaining]
+        dispatch = offer.dispatch_id or offer.offer_id
+        max_amount = self.config.max_trade_amount_coins * 100
+        lines = ["【清仓】"]
+        total_cents = 0
+        sold = 0
+        last_player = None
+        for position in targets:
+            code = position["code"]
+            qty = int(position["qty"])
+            target = await self._resolve_target(chat, code)
+            if target is None:
+                lines.append(f"{code}：找不到报价，跳过")
+                continue
+            _, code, display, price, tradable = target
+            if not tradable or price <= 0:
+                lines.append(f"{code}：当前不可交易，跳过")
+                continue
+            exec_price = max(1, price * 9998 // 10000)
+            amount = qty * exec_price
+            impact = max(1, (exec_price * 15 * amount
+                             + 5000 * max_amount) // (10000 * max_amount))
+            key = trade_key(chat, f"{dispatch}:clear:{code}")
+            try:
+                result = await self._call(
+                    self.db.trade, chat, name, code, "sell", qty,
+                    exec_price, f"{dispatch}:clear:{code}", key, ts, impact)
+            except (DbError, DbUnavailable) as exc:
+                lines.append(f"{code}：卖出失败（{exc.message}）")
+                continue
+            self.market.apply_trade_price(
+                chat, code, max(1, exec_price - impact))
+            total_cents += int(result["trade"]["amount_cents"])
+            last_player = result["player"]
+            sold += 1
+            lines.append(
+                f"{display} {qty} 股 @ {fmt_coins(exec_price)} 金币")
+        lines.append(
+            f"卖出 {sold} 只，到账 {fmt_coins(total_cents)} 金币")
+        if len(positions) > len(targets):
+            lines.append(
+                f"今日交易次数不足，剩余 {len(positions) - len(targets)} "
+                "只未卖出。")
+        if last_player is not None:
+            lines.append(
+                f"余额：{fmt_coins(last_player['coin_cents'])} 金币")
         return replies.consume(offer, lines)
 
     # ---------- portfolio / assets ----------
@@ -370,16 +600,35 @@ class StockSession:
         rows = []
         for position in positions:
             code = position["code"]
-            price = company_prices.get(code) if code.startswith("C") \
-                else market_prices.get(code)
+            if code.startswith("C"):
+                price = self.market.price(chat, code) \
+                    or company_prices.get(code)
+            else:
+                price = market_prices.get(code)
             if price is None:
                 price = 0
             qty = int(position["qty"])
             cost = int(position["cost_cents"])
             value = qty * int(price)
+            day_open = self.market.day_open_price(chat, code)
+            today_value = qty * day_open if day_open else cost
             rows.append({**position, "price_cents": int(price),
-                         "value_cents": value, "pnl_cents": value - cost})
+                         "value_cents": value, "pnl_cents": value - cost,
+                         "day_open_cents": day_open,
+                         "today_pnl_cents": value - today_value
+                         if day_open else 0})
         return rows
+
+    def _owned_today_pnl(self, chat: str, owned: list[dict]) -> int:
+        total = 0
+        for company in owned:
+            price = self.market.price(chat, company["code"])
+            if price <= 0:
+                price = int(company["price_cents"])
+            day_open = self.market.day_open_price(chat, company["code"])
+            if day_open > 0:
+                total += int(company["owner_shares"]) * (price - day_open)
+        return total
 
     async def _portfolio(self, offer: Offer, chat: str, name: str) -> Decision:
         account = await self._account(chat, name)
@@ -395,6 +644,9 @@ class StockSession:
                 f"金币 {fmt_coins(account['player']['coin_cents'])}。"])
         total_cost = sum(r["cost_cents"] for r in rows)
         total_value = sum(r["value_cents"] for r in rows)
+        today_pnl = sum(r["today_pnl_cents"] for r in rows) \
+            + self._owned_today_pnl(chat, owned)
+        total_pnl = total_value - total_cost
         lines = [f"【持仓】{name}"]
         for row in rows[:15]:
             pct = (row["pnl_cents"] / row["cost_cents"] * 100.0
@@ -404,14 +656,20 @@ class StockSession:
                 f"{fmt_coins(row['price_cents'])}｜浮盈 "
                 f"{fmt_coins(row['pnl_cents'])}（{pct:+.2f}%）")
         for company in owned:
+            price = self.market.price(chat, company["code"])
+            if price <= 0:
+                price = int(company["price_cents"])
             lines.append(
                 f"{company['code']} {company['name']}：老板持股 "
                 f"{company['owner_shares']} 股｜市值 "
-                f"{fmt_coins(company['owner_shares'] * company['price_cents'])}")
+                f"{fmt_coins(company['owner_shares'] * price)}")
         lines.append(
             f"成本 {fmt_coins(total_cost)}｜市值 "
             f"{fmt_coins(total_value)}｜浮盈 "
-            f"{fmt_coins(total_value - total_cost)}")
+            f"{fmt_coins(total_pnl)}")
+        lines.append(
+            f"今日盈亏：{fmt_coins(today_pnl)} 金币"
+            f"｜持仓总盈亏：{fmt_coins(total_pnl)} 金币")
         return replies.consume(offer, lines)
 
     async def _assets(self, offer: Offer, chat: str, name: str) -> Decision:
@@ -423,8 +681,15 @@ class StockSession:
         owned = [c for c in companies
                  if c["owner"] == name and c["status"] == "active"]
         market_value = sum(r["value_cents"] for r in rows)
-        owner_value = sum(
-            c["owner_shares"] * c["price_cents"] for c in owned)
+        owner_value = 0
+        for company in owned:
+            price = self.market.price(chat, company["code"])
+            if price <= 0:
+                price = int(company["price_cents"])
+            owner_value += int(company["owner_shares"]) * price
+        today_pnl = sum(r["today_pnl_cents"] for r in rows) \
+            + self._owned_today_pnl(chat, owned)
+        total_pnl = sum(r["pnl_cents"] for r in rows)
         coins = int(account["player"]["coin_cents"])
         total = coins + market_value + owner_value
         lines = [
@@ -438,94 +703,76 @@ class StockSession:
                 f"公司持股：{fmt_coins(owner_value)}（{len(owned)} 家）")
         lines += [
             f"总资产：{fmt_coins(total)} 金币",
+            f"今日盈亏：{fmt_coins(today_pnl)} 金币"
+            f"｜持仓总盈亏：{fmt_coins(total_pnl)} 金币",
             f"今日交易：{account.get('trades_today', 0)} / "
             f"{self.config.max_trades_per_day} 次",
         ]
         return replies.consume(offer, lines)
 
-    # ---------- ranks ----------
-
-    async def _rank(self, offer: Offer, chat: str, arg: str) -> Decision:
-        try:
-            limit = int(arg) if arg else 10
-        except ValueError:
-            limit = 10
-        limit = max(1, min(50, limit))
-        data = await self._call(self.db.accounts, chat)
-        accounts = data.get("accounts") or []
-        companies = await self._load_companies(chat)
-        company_prices = self._company_price_map(companies)
-        owner_values: dict[str, int] = {}
-        for company in companies:
-            if company["status"] != "active":
-                continue
-            owner_values[company["owner"]] = owner_values.get(
-                company["owner"], 0) + (
-                int(company["owner_shares"]) * int(company["price_cents"]))
-        market_prices = self.market.snapshot(chat)
-        rows = []
-        for row in accounts:
-            value = int(row.get("coin_cents") or 0)
-            for position in row.get("positions") or []:
-                code = position["code"]
-                price = company_prices.get(code) if code.startswith("C") \
-                    else market_prices.get(code)
-                if price:
-                    value += int(position["qty"]) * int(price)
-            value += owner_values.get(row["name"], 0)
-            rows.append({"name": row["name"], "total_cents": value})
-        rows.sort(key=lambda r: (-r["total_cents"], r["name"]))
-        if not rows:
-            return replies.consume(offer, ["本群还没有炒股账户。"])
-        await self._call(self.db.snapshot_ranks, chat, rows[:200], now_iso())
-        ranked = await self._call(self.db.ranks, chat, limit)
-        entries = ranked.get("entries") or []
-        if not entries:
-            entries = [{"rank": index, "name": row["name"],
-                        "total_cents": row["total_cents"]}
-                       for index, row in enumerate(rows[:limit], 1)]
-        lines = [f"【股票总资产排行】前 {len(entries)} 名"]
-        for entry in entries:
-            lines.append(
-                f"{entry['rank']}. {entry['name']}："
-                f"{fmt_coins(entry['total_cents'])} 金币")
-        return replies.consume(offer, lines)
-
     # ---------- companies ----------
 
+    @staticmethod
+    def _split_company_capital(raw: str,
+                               ) -> tuple[str, int]:
+        """从「名称+资金」中拆出资金，只接受 500~10000 且为 100 的倍数。"""
+        match = re.match(r"^(.*?)(\d{3,5})$", raw)
+        if match:
+            base, digits = match.group(1), match.group(2)
+            amount = int(digits)
+            if base and 500 <= amount <= 10000 and amount % 100 == 0:
+                return base, amount
+        return raw, 0
+
     async def _register_company(self, offer: Offer, chat: str, name: str,
-                                company_name: str, ts: str) -> Decision:
+                                company_name: str, capital: int,
+                                ts: str) -> Decision:
         company_name = company_name.strip()
+        capital = int(capital or 0)
+        if capital <= 0:
+            company_name, capital = self._split_company_capital(company_name)
         if not company_name:
             return replies.consume(offer, ["公司名称不能为空，最多 16 个字符。"])
+        if len(company_name) > 16:
+            return replies.consume(offer, ["公司名称最多 16 个字符。"])
+        min_capital = self.config.company_min_capital_coins
+        max_capital = self.config.company_max_capital_coins
+        capital = capital or min_capital
+        if not min_capital <= capital <= max_capital:
+            return replies.consume(offer, [
+                f"注册资金需在 {min_capital}~{max_capital} 金币之间。"])
         account = await self._account(chat, name)
         if account is None:
             return self._need_account_reply(offer)
-        fee_cents = self.config.company_register_fee_coins * 100
-        if int(account["player"]["coin_cents"]) < fee_cents:
+        if int(account["player"]["coin_cents"]) < capital * 100:
             return replies.consume(offer, [
-                f"注册公司需要 {self.config.company_register_fee_coins} 金币，"
+                f"注册公司需要 {capital} 金币，"
                 f"当前只有 {fmt_coins(account['player']['coin_cents'])}。"])
         result = await self._call(
-            self.db.register_company, chat, name, company_name,
+            self.db.register_company, chat, name, company_name, capital,
             register_key(chat, name), ts)
         company = result["company"]
+        await self._load_companies(chat)
+        burn = self.config.company_register_burn_coins
         return replies.consume(offer, [
             f"注册成功：{company['code']} {company['name']}",
+            f"注册资金：{capital} 金币｜公司现金："
+            f"{fmt_coins(company['cash_cents'])}｜耗损：{burn} 金币",
             f"老板：{name}｜持股 {company['owner_shares']} 股｜"
             f"流通 {company['float_shares']} 股",
-            f"公司现金：{fmt_coins(company['cash_cents'])} 金币｜"
             f"股价：{fmt_coins(company['price_cents'])} 金币",
-            "股票代码已进入本群股票池，可买卖；每天结算经营盈亏。"])
+            "股票代码已进入本群股票池，可买卖；每小时结算经营盈亏。"])
 
     async def _companies(self, offer: Offer, chat: str) -> Decision:
         companies = await self._load_companies(chat)
         if not companies:
             return replies.consume(offer, [
-                "本群还没有虚拟公司。发送「注册公司 名称」花 "
-                f"{self.config.company_register_fee_coins} 金币开一家。"])
+                "本群还没有虚拟公司。发送「注册公司云岭奶茶1000」花 "
+                f"{self.config.company_min_capital_coins}~"
+                f"{self.config.company_max_capital_coins} 金币开一家。"])
         lines = ["【本群公司】"]
         for company in companies[:20]:
+            company = self._market_company(chat, company)
             status = "经营中" if company["status"] == "active" else "已退市"
             lines.append(
                 f"{company['code']} {company['name']}｜老板 "
@@ -541,13 +788,14 @@ class StockSession:
                 if c["owner"] == name and c["status"] == "active"]
         if not mine:
             return replies.consume(offer, [
-                "你还没有在经营公司。发送「注册公司 名称」开一家。"])
-        return replies.consume(offer, self._company_lines(mine[0]))
+                "你还没有在经营公司。发送「注册公司云岭奶茶1000」开一家。"])
+        return replies.consume(
+            offer, self._company_lines(self._market_company(chat, mine[0])))
 
     async def _company_detail(self, offer: Offer, chat: str,
                               arg: str) -> Decision:
         if not arg:
-            return replies.consume(offer, ["用法：公司详情 C0001"])
+            return replies.consume(offer, ["用法：公司详情C001"])
         companies = await self._load_companies(chat)
         key = arg.strip().upper()
         match = [c for c in companies
@@ -555,7 +803,8 @@ class StockSession:
                  or c["name"].strip().upper() == key]
         if not match:
             return replies.consume(offer, [f"找不到公司：{arg}"])
-        return replies.consume(offer, self._company_lines(match[0]))
+        return replies.consume(
+            offer, self._company_lines(self._market_company(chat, match[0])))
 
     @staticmethod
     def _company_lines(company: dict) -> list[str]:
@@ -565,14 +814,22 @@ class StockSession:
             f"老板：{company['owner']}｜股价 "
             f"{fmt_coins(company['price_cents'])} 金币｜市值 "
             f"{fmt_coins(company['market_cap_cents'])} 金币",
-            f"公司现金：{fmt_coins(company['cash_cents'])} 金币｜"
+        ]
+        day_open = int(company.get("day_open_price_cents") or 0)
+        if day_open > 0:
+            pct = (int(company["price_cents"]) - day_open) / day_open * 100.0
+            lines.append(
+                f"日涨跌：{pct:+.2f}%｜开盘 {fmt_coins(day_open)} 金币")
+        lines += [
+            f"注册资本：{fmt_coins(company.get('capital_cents') or 0)} 金币｜"
+            f"公司现金：{fmt_coins(company['cash_cents'])} 金币",
             f"总股本 {company['total_shares']}｜流通 "
             f"{company['float_shares']}",
         ]
         results = company.get("recent_results") or []
         if results:
             parts = [
-                f"{row['date']} {fmt_coins(row['profit_cents'])}"
+                f"{row['period']} {fmt_coins(row['profit_cents'])}"
                 for row in results]
             lines.append("近期经营：" + "；".join(parts))
         else:
@@ -584,8 +841,36 @@ class StockSession:
     def run_tick(self) -> None:
         self.market.tick_all()
 
+    async def sync_company_prices(self) -> None:
+        ts = now_iso()
+        for chat in list(self.market.markets):
+            try:
+                companies = await self._load_companies(chat)
+            except (DbError, DbUnavailable):
+                continue
+            rows = []
+            for company in companies:
+                if company.get("status") != "active":
+                    continue
+                price = self.market.price(chat, company["code"])
+                if price > 0 \
+                        and price != int(company.get("price_cents") or 0):
+                    rows.append({"code": company["code"],
+                                 "price_cents": price})
+            if not rows:
+                continue
+            try:
+                await self._call(
+                    self.db.sync_company_prices, chat, rows, ts)
+            except (DbError, DbUnavailable) as exc:
+                self.logger.warning(
+                    "公司价格同步失败：%s %s", chat, exc)
+
     async def settle_companies(self) -> None:
-        date = today()
+        period = current_period()
+        if self._settled_period != period:
+            self._settled.clear()
+            self._settled_period = period
         ts = now_iso()
         for chat in list(self.market.markets):
             try:
@@ -596,20 +881,32 @@ class StockSession:
             for company in companies:
                 if company["status"] != "active":
                     continue
-                key = (chat, company["code"], date)
+                key = (chat, company["code"], period)
                 if key in self._settled:
                     continue
-                profit = company_rules.daily_profit_cents(
-                    chat, company["code"], date)
+                capital_cents = int(company.get("capital_cents") or 50000)
+                profit = company_rules.hourly_profit_cents(
+                    chat, company["code"], period, capital_cents,
+                    self.config.company_hourly_profit_percent)
                 try:
-                    await self._call(
-                        self.db.settle_company, chat, company["code"], date,
-                        profit, settle_key(chat, company["code"], date), ts)
+                    result = await self._call(
+                        self.db.settle_company, chat, company["code"], period,
+                        profit, settle_key(chat, company["code"], period), ts)
+                    settled = (result or {}).get("company") or {}
+                    price = int(settled.get("price_cents") or 0)
+                    if settled.get("status") == "active" and price > 0:
+                        self.market.set_company_anchor(
+                            chat, company["code"], price,
+                            name=settled.get("name"))
                 except (DbError, DbUnavailable) as exc:
                     self.logger.warning(
                         "结算失败：%s %s %s", chat, company["code"], exc)
                     continue
                 self._settled.add(key)
                 self.logger.info(
-                    "公司结算：group=%s code=%s date=%s profit=%d",
-                    chat, company["code"], date, profit)
+                    "公司结算：group=%s code=%s period=%s profit=%d",
+                    chat, company["code"], period, profit)
+            try:
+                await self._load_companies(chat)
+            except (DbError, DbUnavailable):
+                pass

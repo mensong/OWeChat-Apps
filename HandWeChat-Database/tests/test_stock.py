@@ -123,21 +123,22 @@ def test_buy_and_sell_keep_cents(svc):
     ensure(svc)
     welcome(svc)
 
-    status, data = trade(svc, "MOCK001", "buy", 10, 1050, "d1")
+    status, data = trade(svc, "F001", "buy", 10, 1050, "d1")
     assert status == 200, data
     assert data["trade"] == {"side": "buy", "qty": 10,
-                             "price_cents": 1050, "amount_cents": 10500}
+                             "price_cents": 1050, "amount_cents": 10500,
+                             "owner_qty": 0, "float_qty": 10}
     assert data["player"] == {"coins": 1095, "coin_cents": 109500}
-    assert data["position"] == {"code": "MOCK001", "qty": 10,
+    assert data["position"] == {"code": "F001", "qty": 10,
                                 "cost_cents": 10500}
 
-    status, data = trade(svc, "MOCK001", "sell", 4, 1000, "d2")
+    status, data = trade(svc, "F001", "sell", 4, 1000, "d2")
     assert status == 200, data
     assert data["player"]["coin_cents"] == 113500
-    assert data["position"] == {"code": "MOCK001", "qty": 6,
+    assert data["position"] == {"code": "F001", "qty": 6,
                                 "cost_cents": 6300}
 
-    status, data = trade(svc, "MOCK001", "sell", 6, 1000, "d3")
+    status, data = trade(svc, "F001", "sell", 6, 1000, "d3")
     assert status == 200, data
     assert data["position"] is None
     assert data["player"]["coin_cents"] == 119500
@@ -151,7 +152,7 @@ def test_buy_and_sell_keep_cents(svc):
 
 def test_insufficient_coins_leaves_balance(svc):
     ensure(svc)
-    status, data = trade(svc, "MOCK001", "buy", 100, 1050, "d1")
+    status, data = trade(svc, "F001", "buy", 100, 1050, "d1")
     assert status == 400
     assert data["ok"] is False
     assert data["error_code"] == "INSUFFICIENT_COINS"
@@ -163,14 +164,14 @@ def test_insufficient_coins_leaves_balance(svc):
 
 def test_insufficient_position(svc):
     ensure(svc)
-    status, data = trade(svc, "MOCK001", "sell", 1, 1050, "d1")
+    status, data = trade(svc, "F001", "sell", 1, 1050, "d1")
     assert status == 400
     assert data["error_code"] == "INSUFFICIENT_POSITION"
 
 
 def test_invalid_qty(svc):
     ensure(svc)
-    status, data = trade(svc, "MOCK001", "buy", 0, 1050, "d1")
+    status, data = trade(svc, "F001", "buy", 0, 1050, "d1")
     assert status == 400
     assert data["error_code"] == "INVALID_QTY"
 
@@ -178,19 +179,19 @@ def test_invalid_qty(svc):
 def test_trade_idempotency(svc):
     ensure(svc)
     welcome(svc)
-    status, first = trade(svc, "MOCK001", "buy", 10, 1050, "same")
+    status, first = trade(svc, "F001", "buy", 10, 1050, "same")
     assert status == 200
-    status, again = trade(svc, "MOCK001", "buy", 10, 1050, "same")
+    status, again = trade(svc, "F001", "buy", 10, 1050, "same")
     assert status == 200
     assert again == first
 
-    status, conflict = trade(svc, "MOCK001", "buy", 20, 1050, "same")
+    status, conflict = trade(svc, "F001", "buy", 20, 1050, "same")
     assert status == 409
     assert conflict["error_code"] == "IDEMPOTENCY_CONFLICT"
 
     # 重投递时 ts 会变化，不应视为不同请求
     status, replay = req(svc, "POST", "/api/v1/stock/trades", {
-        "group": GROUP, "name": "张三", "code": "MOCK001", "side": "buy",
+        "group": GROUP, "name": "张三", "code": "F001", "side": "buy",
         "qty": 10, "price_cents": 1050, "dispatch_id": "same",
         "idempotency_key": "stock:trade:公司群:same",
         "ts": "2026-12-03T12:00:09+08:00"})
@@ -225,6 +226,47 @@ def test_unknown_company_code(svc):
     status, data = trade(svc, "C9999", "buy", 1, 100, "d1")
     assert status == 404
     assert data["error_code"] == "UNKNOWN_CODE"
+
+
+def test_migrates_old_stock_codes(tmp_path):
+    db = tmp_path / "codes.db"
+    store = Store(db)
+    store.ensure_player("群", "张三", TS)
+    with store.transaction():
+        store._conn.execute(
+            "INSERT INTO stock_positions "
+            "(group_key, name, code, qty, cost_cents, updated_at) "
+            "VALUES ('群', '张三', 'MOCK001', 10, 1000, ?)", (TS,))
+        store._conn.execute(
+            "INSERT INTO stock_trades "
+            "(dispatch_id, group_key, name, code, side, qty, price_cents, "
+            "amount_cents, created_at) VALUES "
+            "(NULL, '群', '张三', 'MOCK001', 'buy', 10, 100, 1000, ?)", (TS,))
+        store._conn.execute(
+            "INSERT INTO companies "
+            "(group_key, code, name, owner, total_shares, owner_shares, "
+            "float_shares, cash_cents, price_cents, capital_cents, "
+            "day_open_price_cents, day_open_date, status, created_at, "
+            "updated_at) VALUES "
+            "('群', 'C0001', '旧公司', '张三', 1000, 600, 400, 30000, 100, "
+            "50000, 100, '2026-12-03', 'active', ?, ?)", (TS, TS))
+        store._conn.execute(
+            "INSERT INTO company_shareholders "
+            "(group_key, code, name, shares, updated_at) "
+            "VALUES ('群', 'C0001', '张三', 600, ?)", (TS,))
+    store.close()
+
+    store = Store(db)
+    try:
+        assert store.get_stock_position("群", "张三", "F001")["qty"] == 10
+        assert store.get_stock_position("群", "张三", "MOCK001") is None
+        assert store.get_company("群", "C001")["name"] == "旧公司"
+        assert store.list_company_shareholders("群", "C001")[0]["name"] == "张三"
+        trades = store._conn.execute(
+            "SELECT code FROM stock_trades").fetchall()
+        assert [row["code"] for row in trades] == ["F001"]
+    finally:
+        store.close()
 
 
 def test_group_scope_isolated(svc):

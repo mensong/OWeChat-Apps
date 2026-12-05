@@ -3,7 +3,8 @@ from __future__ import annotations
 
 from handwechat_gateway_sdk import Decision, Offer
 
-from stock_game.replies import MAX_ITEMS, MAX_TEXT, build_response, consume
+from stock_game.replies import (MAX_ITEMS, MAX_TEXT, build_response, consume,
+                                consume_with_image)
 
 
 def make_offer(existing: int = 1) -> Offer:
@@ -36,6 +37,12 @@ def test_none_and_empty_text():
     assert decision.response is None
 
 
+def test_multiple_lines_become_one_message():
+    response = build_response(make_offer(0), ["第一行", "第二行", "第三行"])
+    assert len(response) == 1
+    assert response[0].text == "第一行\n第二行\n第三行"
+
+
 def test_long_text_is_chunked():
     text = "行" * (MAX_TEXT * 2 + 500)
     response = build_response(make_offer(0), [text])
@@ -55,6 +62,18 @@ def test_capacity_is_respected():
     full = make_offer(MAX_ITEMS)
     assert build_response(full, ["一"]) == ()
     assert consume(full, ["一"]).action == "rewrite"
+
+
+def test_consume_with_image_keeps_existing_items():
+    decision = consume_with_image(
+        make_offer(1), ["行情"], b"fake-png-bytes", "index.png")
+    assert decision.action == "consume"
+    assert decision.response[0].id == "r0"
+    assert decision.response[1].text == "行情"
+    image_item = decision.response[2]
+    assert image_item.text is None
+    assert image_item.images[0].name == "index.png"
+    assert image_item.images[0].data is not None
 
 
 def test_consume_sets_pin():

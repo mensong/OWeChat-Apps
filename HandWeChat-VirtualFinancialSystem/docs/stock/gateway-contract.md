@@ -43,6 +43,8 @@ decision = Decision.consume(response=existing + [ResponseItem.new(text=text)])
 - 每用户每群 1 秒 1 条；超限回一条提示，不中断连接。
 - 数据库超时 1.5 秒，失败回“炒股服务暂不可用”，异常不冒泡到网关。
 - 同一 `dispatch_id` 重放直接 `rewrite`，不重复成交。
+- `行情` 和 `行情代码` 会在文本项后追加一个图片 response 项，图片为 PNG，
+  单张不超过 1MB；生成或发送失败时降级为纯文本。
 
 ## 置顶
 

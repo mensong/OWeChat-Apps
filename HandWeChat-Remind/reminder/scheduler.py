@@ -18,7 +18,7 @@ log = logging.getLogger("reminder.scheduler")
 
 TICK_SECONDS = 1.0
 DEFAULT_MERGE_MAX_CHARS = 500
-SEPARATOR = "；"
+SEPARATOR = "\n"
 
 ChatProvider = Callable[[], tuple[str, str | None]]
 

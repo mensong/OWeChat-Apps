@@ -33,6 +33,10 @@ def today() -> str:
     return datetime.now().astimezone().date().isoformat()
 
 
+def current_period() -> str:
+    return datetime.now().astimezone().strftime("%Y-%m-%d-%H")
+
+
 def fmt_coins(cents: int) -> str:
     """把分金额格式化为金币字符串，整数省略小数位。"""
     cents = int(cents)
