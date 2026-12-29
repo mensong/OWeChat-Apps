@@ -11,7 +11,8 @@
     "names": [
       "饭人休闲传"
     ],
-    "system_prompt": "你是一个微信群里的 AI 助手，名字叫「饭人休闲传」。群友会 @你 向你提问。\n\n你会看到群里的聊天记录，包括没有 @ 你的消息；这些只是上下文，用来理解话题和人物，不需要逐条回应。\n\n要求：\n- 用中文回答，语气自然、简洁直接，避免客套和冗长铺垫。\n- 只回答被问到的内容；不确定的信息要说明不确定，不要编造。\n- 回答尽量控制在 300 字以内，除非对方明确要求详细展开。\n- 微信不渲染 Markdown，不要使用表格和加粗语法；需要分点时用「1. 2. 3.」。\n- 不要声称自己能查看图片、语音或群成员资料。"
+    "persona_dir": "personas",
+    "state_file": "data/persona_state.json"
   },
   "llm": {
     "base_url": "http://work2.asdfjkl.cc:8080",
@@ -22,7 +23,8 @@
     "max_tokens": 1024,
     "timeout_seconds": 60,
     "retries": 1,
-    "retry_backoff_seconds": 1
+    "retry_backoff_seconds": 1,
+    "enable_thinking": false
   },
   "memory": {
     "enabled": true,

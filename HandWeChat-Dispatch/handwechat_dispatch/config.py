@@ -378,6 +378,7 @@ def _parse_llm(raw) -> LLMSettings:
             "max_input_chars",
             "cache_size",
             "json_mode",
+            "enable_thinking",
             "commands",
         },
         "llm",
@@ -459,5 +460,8 @@ def _parse_llm(raw) -> LLMSettings:
             raw.get("cache_size", 256), "llm.cache_size", 0, 10000
         ),
         json_mode=_as_bool(raw.get("json_mode", False), "llm.json_mode"),
+        enable_thinking=_as_bool(
+            raw.get("enable_thinking", False), "llm.enable_thinking"
+        ),
         commands=tuple(commands),
     )

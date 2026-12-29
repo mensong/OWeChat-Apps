@@ -74,11 +74,14 @@ def _cmd_run(args: argparse.Namespace) -> int:
         config.memory.context_chars,
     )
     if config.llm.enabled:
+        timeout_ms = int(config.llm.timeout_seconds * 1000) + 5000
         logger.warning(
             "LLM 归一已启用：请确认网关给 dispatch 的 timeout_ms 大于 %.1fs"
-            "（建议 5000），并同步放大 round_deadline_ms（建议 10000），"
+            "（建议 %d），并同步放大 round_deadline_ms（建议 %d），"
             "否则模型调用会被网关超时截断",
             config.llm.timeout_seconds,
+            timeout_ms,
+            timeout_ms + 5000,
         )
 
     async def _serve() -> None:

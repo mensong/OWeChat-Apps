@@ -21,7 +21,7 @@ log = logging.getLogger("reminder.handler")
 
 EMPTY_TIME_REPLY = "提醒时间不能为空。"
 BAD_TIME_REPLY = (
-    "提醒时间格式不正确。支持如 12:30、2026-11-18 12:30、明天12:30 "
+    "提醒时间格式不正确。支持如 12:30、2026-11-18 12:30、明天12:30、6小时后 "
     "或 cron 表达式（字段用 . 分隔，如 30.12.*.*.*）。"
 )
 REGISTER_FAILED_REPLY = "登记失败，请稍后再试。"
@@ -35,10 +35,18 @@ MAX_RESPONSE_TEXT = 2000
 
 _DOTTED_CLOCK = re.compile(r"^(\d{1,2})\s*\.\s*(\d{1,2})$")
 
-_CLOCK = r"\d{1,2}[:：.]\d{1,2}(?::\d{2})?"
+_CLOCK = (
+    r"(?:\d{1,2}[:：.]\d{1,2}(?::\d{2})?"
+    r"|\d{1,2}\s*[点时]\s*(?:半|\d{1,2}\s*分?|整)?\s*钟?)"
+)
 _DATE = r"\d{4}[-/.]\d{1,2}[-/.]\d{1,2}"
 _RELATIVE = rf"(?:今天|明天|后天)\s*{_CLOCK}"
-_TIME_SHAPE = rf"(?:{_DATE}(?:\s*{_CLOCK})?|{_RELATIVE}|{_CLOCK})"
+_DURATION = (
+    r"(?:半\s*个?\s*(?:小时|钟头|天)"
+    r"|(?:\d{1,4}\s*个?\s*(?:秒钟|秒|分钟|分|小时|钟头|天|周|星期|礼拜)){1,4})"
+    r"\s*(?:以后|之后|后)"
+)
+_TIME_SHAPE = rf"(?:{_DATE}(?:\s*{_CLOCK})?|{_RELATIVE}|{_CLOCK}|{_DURATION})"
 _LEADING_TIME = re.compile(rf"^{_TIME_SHAPE}")
 _TRAILING_TIME = re.compile(rf"{_TIME_SHAPE}$")
 

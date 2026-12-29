@@ -26,6 +26,8 @@ WeChatBot 网关 ─────┤
 handwechat_memory/
   __main__.py      入口
   config.py        配置加载与校验
+  banner.py        启动横幅与就绪状态
+  window.py        设置控制台窗口标题
   store.py         SQLite 持久化
   service.py       HTTP 路由、鉴权、参数校验
   server.py        标准库 HTTP 服务
@@ -63,6 +65,9 @@ python -m handwechat_memory --config config.json
 或双击 `StartServer.bat`。默认监听 `127.0.0.1:8102`，数据库
 `data/memory.db`，日志 `data/logs/memory.log`。
 
+终端启动时会打印横幅并设置窗口标题为 `HandWeChat-Memory`；重定向输出或传
+`--no-banner` 时不打印横幅。
+
 3. 检查：
 
 ```bash
@@ -78,7 +83,7 @@ curl http://127.0.0.1:8102/health
 | `db_path` | SQLite 路径，默认 `data/memory.db` |
 | `log_dir` / `log_file` | 日志目录与文件名 |
 | `apps` | 应用登记：`id`、`token`、`scopes`（`read` / `write` / `admin`） |
-| `llm` | 摘要模型，OpenAI 兼容接口 |
+| `llm` | 摘要模型，OpenAI 兼容接口；`enable_thinking` 控制思考模式，默认 `false`，通过 `chat_template_kwargs.enable_thinking` 传给模型 |
 | `compression` | 压缩策略 |
 
 `apps` 为空时服务不校验 token，只建议本机调试使用。`admin` 权限自动包含读写。
@@ -93,7 +98,7 @@ curl http://127.0.0.1:8102/health
 | `keep_recent` | `80` | 压缩时保留最近多少条原文 |
 | `compress_batch` | `20` | 每次把多旧的多少条并入摘要 |
 | `hard_max_messages` | `300` | 硬上限；超过后忽略静默期立即压缩，失败时丢弃最旧消息 |
-| `summary_max_chars` | `1000` | 摘要长度上限 |
+| `summary_max_chars` | `1000` | 摘要目标字数，通过提示词约束模型输出，不做硬截断 |
 | `quiet_seconds` | `60` | 最后一次写入后静默多久才开始压缩 |
 | `tick_seconds` | `60` | 后台巡检间隔 |
 | `retry_seconds` | `300` | 压缩失败后的重试间隔 |

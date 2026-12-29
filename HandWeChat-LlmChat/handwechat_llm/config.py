@@ -28,6 +28,9 @@ DEFAULT_SYSTEM_PROMPT = (
 )
 
 
+DEFAULT_PERSONA_NAME = "默认人格"
+
+
 @dataclass(frozen=True)
 class GatewayConfig:
     url: str
@@ -39,9 +42,19 @@ class GatewayConfig:
 
 
 @dataclass(frozen=True)
+class Persona:
+    name: str
+    description: str
+    prompt: str
+
+
+@dataclass(frozen=True)
 class BotConfig:
     names: tuple[str, ...]
     system_prompt: str = DEFAULT_SYSTEM_PROMPT
+    personas: tuple[Persona, ...] = ()
+    default_persona: str = DEFAULT_PERSONA_NAME
+    persona_state_path: Path = Path("data/persona_state.json")
 
 
 @dataclass(frozen=True)
@@ -55,6 +68,7 @@ class LLMConfig:
     timeout_seconds: float = 60.0
     retries: int = 1
     retry_backoff_seconds: float = 1.0
+    enable_thinking: bool = False
 
     @property
     def endpoint(self) -> str:
@@ -152,10 +166,19 @@ def config_from_dict(
         handshake_timeout=_number(gateway_raw, "handshake_timeout", 10.0, minimum=1.0),
         rules=rules,
     )
+    system_prompt = (
+        _string(bot_raw, "system_prompt", DEFAULT_SYSTEM_PROMPT).strip()
+        or DEFAULT_SYSTEM_PROMPT
+    )
+    personas, default_persona = _personas(bot_raw, system_prompt, base)
     bot = BotConfig(
         names=names,
-        system_prompt=_string(bot_raw, "system_prompt", DEFAULT_SYSTEM_PROMPT).strip()
-        or DEFAULT_SYSTEM_PROMPT,
+        system_prompt=system_prompt,
+        personas=personas,
+        default_persona=default_persona,
+        persona_state_path=_directory(
+            bot_raw, "state_file", "data/persona_state.json", base
+        ),
     )
     llm = LLMConfig(
         base_url=_http_url(llm_raw),
@@ -171,6 +194,7 @@ def config_from_dict(
         retry_backoff_seconds=_number(
             llm_raw, "retry_backoff_seconds", 1.0, minimum=0.0, maximum=30.0
         ),
+        enable_thinking=_boolean(llm_raw, "enable_thinking", False),
     )
     memory = MemoryConfig(
         enabled=_boolean(memory_raw, "enabled", False),
@@ -310,6 +334,101 @@ def _directory(
     if not path.is_absolute():
         path = base / path
     return path
+
+
+def _personas(
+    bot_raw: Mapping[str, Any], system_prompt: str, base: Path
+) -> tuple[tuple[Persona, ...], str]:
+    raw_dir = bot_raw.get("persona_dir")
+    if raw_dir is None:
+        persona_dir = base / "personas"
+        explicit = False
+    else:
+        if not isinstance(raw_dir, str) or not raw_dir.strip():
+            raise ConfigError("bot.persona_dir 必须是非空字符串")
+        persona_dir = Path(raw_dir.strip()).expanduser()
+        if not persona_dir.is_absolute():
+            persona_dir = base / persona_dir
+        explicit = True
+
+    files = sorted(persona_dir.glob("*.md")) if persona_dir.is_dir() else []
+    if not files:
+        if explicit:
+            raise ConfigError(f"bot.persona_dir 下没有找到人格文件：{persona_dir}")
+        return (
+            (Persona(DEFAULT_PERSONA_NAME, "", system_prompt),),
+            DEFAULT_PERSONA_NAME,
+        )
+
+    personas: list[Persona] = []
+    seen: set[str] = set()
+    default_name = ""
+    for path in files:
+        persona, is_default = _read_persona(path)
+        key = persona.name.casefold()
+        if key in seen:
+            raise ConfigError(f"人格名称重复：{persona.name}")
+        seen.add(key)
+        if is_default:
+            if default_name:
+                raise ConfigError(
+                    "只能有一个人格标记 default: true："
+                    f"{default_name} / {persona.name}"
+                )
+            default_name = persona.name
+        personas.append(persona)
+    return tuple(personas), default_name or personas[0].name
+
+
+def _read_persona(path: Path) -> tuple[Persona, bool]:
+    try:
+        raw = path.read_text(encoding="utf-8-sig")
+    except OSError as exc:
+        raise ConfigError(f"无法读取人格文件 {path}：{exc}") from exc
+
+    lines = raw.splitlines()
+    if not lines or lines[0].strip() != "---":
+        raise ConfigError(f"人格文件 {path.name} 缺少 --- 头部")
+    meta: dict[str, str] = {}
+    end = -1
+    for index in range(1, len(lines)):
+        line = lines[index].strip()
+        if line == "---":
+            end = index
+            break
+        if not line:
+            continue
+        if ":" not in line:
+            raise ConfigError(f"人格文件 {path.name} 头部格式不正确：{line}")
+        key, value = line.split(":", 1)
+        key = key.strip()
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        if key not in ("name", "description", "default"):
+            raise ConfigError(f"人格文件 {path.name} 头部包含未知字段：{key}")
+        meta[key] = value
+    if end < 0:
+        raise ConfigError(f"人格文件 {path.name} 头部缺少结束的 ---")
+
+    name = meta.get("name", "").strip()
+    description = meta.get("description", "").strip()
+    if not name:
+        raise ConfigError(f"人格文件 {path.name} 缺少 name")
+    if not description:
+        raise ConfigError(f"人格文件 {path.name} 缺少 description")
+    default_flag = meta.get("default", "").strip().lower()
+    if default_flag not in ("", "true", "false"):
+        raise ConfigError(
+            f"人格文件 {path.name} 的 default 必须是 true 或 false"
+        )
+    prompt = "\n".join(lines[end + 1 :]).strip()
+    if not prompt:
+        raise ConfigError(f"人格文件 {path.name} 的提示词为空")
+    return (
+        Persona(name=name, description=description, prompt=prompt),
+        default_flag == "true",
+    )
 
 
 def _names(bot_raw: Mapping[str, Any]) -> tuple[str, ...]:

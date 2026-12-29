@@ -53,6 +53,9 @@ class LLMClient:
                 self.config.max_tokens if max_tokens is None else max_tokens
             ),
             "stream": False,
+            "chat_template_kwargs": {
+                "enable_thinking": self.config.enable_thinking
+            },
         }
         headers = {"Content-Type": "application/json"}
         if self.config.api_key:

@@ -46,6 +46,7 @@ class LLMSettings:
     timeout_seconds: float = 60.0
     retries: int = 1
     retry_backoff_seconds: float = 1.0
+    enable_thinking: bool = False
 
     @property
     def endpoint(self) -> str:
@@ -190,6 +191,7 @@ def _llm_settings(raw: Any) -> LLMSettings:
         retry_backoff_seconds=_number(
             raw, "retry_backoff_seconds", 1.0, minimum=0.0, maximum=30.0
         ),
+        enable_thinking=_boolean(raw, "enable_thinking", False),
     )
 
 

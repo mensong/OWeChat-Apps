@@ -58,6 +58,68 @@ def test_invalid_text_returns_none() -> None:
     assert parse_once("abc") is None
 
 
+@freeze_time("2026-11-18 09:00:00")
+def test_duration_hours() -> None:
+    assert parse_once("6小时后") == datetime(2026, 11, 18, 15, 0)
+
+
+@freeze_time("2026-11-18 09:00:00")
+def test_duration_suffix_variants() -> None:
+    assert parse_once("30分钟之后") == datetime(2026, 11, 18, 9, 30)
+    assert parse_once("2个星期以后") == datetime(2026, 12, 2, 9, 0)
+
+
+@freeze_time("2026-11-18 09:00:00")
+def test_duration_combined_units() -> None:
+    assert parse_once("7小时38分钟后") == datetime(2026, 11, 18, 16, 38)
+
+
+@freeze_time("2026-11-18 09:00:00")
+def test_duration_half() -> None:
+    assert parse_once("半小时后") == datetime(2026, 11, 18, 9, 30)
+    assert parse_once("半个钟头后") == datetime(2026, 11, 18, 9, 30)
+
+
+@freeze_time("2026-11-18 23:00:00")
+def test_duration_cross_day() -> None:
+    assert parse_once("6小时后") == datetime(2026, 11, 19, 5, 0)
+
+
+@freeze_time("2026-11-18 09:00:00")
+def test_duration_requires_suffix_and_positive() -> None:
+    assert parse_once("6小时") is None
+    assert parse_once("0分钟后") is None
+
+
+@freeze_time("2026-11-18 09:00:00")
+def test_chinese_hour() -> None:
+    assert parse_once("12点") == datetime(2026, 11, 18, 12, 0)
+    assert parse_once("15点") == datetime(2026, 11, 18, 15, 0)
+
+
+@freeze_time("2026-11-18 09:00:00")
+def test_chinese_hour_minutes() -> None:
+    assert parse_once("12点半") == datetime(2026, 11, 18, 12, 30)
+    assert parse_once("12点05分") == datetime(2026, 11, 18, 12, 5)
+    assert parse_once("12点整") == datetime(2026, 11, 18, 12, 0)
+    assert parse_once("12点钟") == datetime(2026, 11, 18, 12, 0)
+
+
+@freeze_time("2026-11-18 09:00:00")
+def test_chinese_hour_with_relative_day() -> None:
+    assert parse_once("明天8点") == datetime(2026, 11, 19, 8, 0)
+
+
+@freeze_time("2026-11-18 13:00:00")
+def test_chinese_hour_passed_rolls_to_tomorrow() -> None:
+    assert parse_once("12点") == datetime(2026, 11, 19, 12, 0)
+
+
+@freeze_time("2026-11-18 09:00:00")
+def test_invalid_chinese_hour_returns_none() -> None:
+    assert parse_once("25点") is None
+
+
 @pytest.mark.parametrize(
     "expr",
     ["30 12 * * *", "*/5 * * * *", "0 9 * * 1-5", "0 0 1 * *", "*/5 * * * * *"],

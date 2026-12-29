@@ -9,12 +9,16 @@ from pathlib import Path
 import sys
 import threading
 
+from .banner import StartupBanner
 from .compressor import Compressor, start_compressor
 from .config import ConfigError, MemoryConfig, load_config
 from .llm import Summarizer
 from .server import build_server
 from .service import MemoryService
 from .store import MemoryStore
+from .window import set_window_title
+
+WINDOW_TITLE = "HandWeChat-Memory"
 
 
 def _setup_logging(config: MemoryConfig) -> logging.Logger:
@@ -37,7 +41,13 @@ def _setup_logging(config: MemoryConfig) -> logging.Logger:
     return logging.getLogger("handwechat_memory")
 
 
-def _cmd_serve(config: MemoryConfig) -> int:
+def _cmd_serve(
+    config: MemoryConfig, config_path: str, *, show_banner: bool = True
+) -> int:
+    banner = None
+    if show_banner and sys.stdout.isatty():
+        banner = StartupBanner(sys.stdout, config, config_path)
+        banner.show()
     logger = _setup_logging(config)
     logger.info(
         "启动记忆服务 %s:%d db=%s",
@@ -91,6 +101,8 @@ def _cmd_serve(config: MemoryConfig) -> int:
     logger.info(
         "就绪 chats=%d messages=%d", counts["chats"], counts["messages"]
     )
+    if banner is not None:
+        banner.ready(f"http://{config.host}:{config.port}")
     try:
         server.serve_forever(poll_interval=0.5)
     except KeyboardInterrupt:
@@ -119,13 +131,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--config", default="config.json", help="配置文件路径"
     )
+    parser.add_argument("--no-banner", action="store_true", help="不打印启动横幅")
     args = parser.parse_args(argv)
     try:
         config = load_config(args.config)
     except ConfigError as exc:
         print(f"配置错误：{exc}", file=sys.stderr)
         return 2
-    return _cmd_serve(config)
+    set_window_title(WINDOW_TITLE)
+    return _cmd_serve(config, args.config, show_banner=not args.no_banner)
 
 
 if __name__ == "__main__":

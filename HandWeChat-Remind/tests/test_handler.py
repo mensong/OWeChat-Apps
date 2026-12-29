@@ -143,6 +143,68 @@ def test_tomorrow_trigger(handler: OfferHandler, store: ReminderStore) -> None:
     assert reminder.trigger_dt == "2026-11-19T12:30:00"
 
 
+@freeze_time("2026-11-18 09:00:00")
+def test_relative_duration_trigger(
+    handler: OfferHandler, store: ReminderStore
+) -> None:
+    decision = handler.handle(make_offer(f"@{BOT}6小时后提醒我扬帆起航啦"))
+    assert decision.action == "consume"
+    assert reply_text(decision) == "[@张三] 好的，我会在 2026-11-18 15:00 提醒你。"
+    reminder = store.snapshot()[0]
+    assert reminder.message == "扬帆起航啦"
+    assert reminder.trigger_dt == "2026-11-18T15:00:00"
+
+
+@freeze_time("2026-11-18 09:00:00")
+def test_relative_duration_after_keyword(
+    handler: OfferHandler, store: ReminderStore
+) -> None:
+    handler.handle(make_offer(f"@{BOT}提醒我7小时38分钟后收船"))
+    reminder = store.snapshot()[0]
+    assert reminder.message == "收船"
+    assert reminder.trigger_dt == "2026-11-18T16:38:00"
+
+
+@freeze_time("2026-11-18 09:00:00")
+def test_relative_duration_after_message(
+    handler: OfferHandler, store: ReminderStore
+) -> None:
+    handler.handle(make_offer(f"@{BOT}等我半小时后提醒我喝水"))
+    reminder = store.snapshot()[0]
+    assert reminder.message == "等我 喝水"
+    assert reminder.trigger_dt == "2026-11-18T09:30:00"
+
+
+@freeze_time("2026-11-18 09:00:00")
+def test_chinese_hour_trigger(handler: OfferHandler, store: ReminderStore) -> None:
+    decision = handler.handle(make_offer(f"@{BOT}12点提醒我打遗迹"))
+    assert decision.action == "consume"
+    assert reply_text(decision) == "[@张三] 好的，我会在 2026-11-18 12:00 提醒你。"
+    reminder = store.snapshot()[0]
+    assert reminder.message == "打遗迹"
+    assert reminder.trigger_dt == "2026-11-18T12:00:00"
+
+
+@freeze_time("2026-11-18 09:00:00")
+def test_chinese_hour_after_keyword(
+    handler: OfferHandler, store: ReminderStore
+) -> None:
+    handler.handle(make_offer(f"@{BOT}提醒我12点半喝水"))
+    reminder = store.snapshot()[0]
+    assert reminder.message == "喝水"
+    assert reminder.trigger_dt == "2026-11-18T12:30:00"
+
+
+@freeze_time("2026-11-18 09:00:00")
+def test_chinese_hour_after_message(
+    handler: OfferHandler, store: ReminderStore
+) -> None:
+    handler.handle(make_offer(f"@{BOT}等我12点提醒我喝水"))
+    reminder = store.snapshot()[0]
+    assert reminder.message == "等我 喝水"
+    assert reminder.trigger_dt == "2026-11-18T12:00:00"
+
+
 def test_register_cron(handler: OfferHandler, store: ReminderStore) -> None:
     decision = handler.handle(make_offer(f"@{BOT}30 12 * * *提醒我喝水"))
     assert decision.action == "consume"

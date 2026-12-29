@@ -13,9 +13,11 @@ class FakeSummarizer:
         self.result = result
         self.error = error
         self.calls = 0
+        self.messages = None
 
     def complete(self, messages, **kwargs):
         self.calls += 1
+        self.messages = messages
         if self.error is not None:
             raise self.error
         return self.result
@@ -123,4 +125,29 @@ def test_disabled_compression_does_nothing(tmp_path):
     _fill(store, 6)
     assert compressor.tick() == 0
     assert store.stats("测试群")["summary"] == ""
+    store.close()
+
+
+def test_summary_is_not_truncated(tmp_path):
+    store = MemoryStore(tmp_path / "memory.db")
+    long_summary = "摘要内容" * 100
+    compressor = Compressor(
+        store, _settings(summary_max_chars=100), FakeSummarizer(long_summary)
+    )
+    _fill(store, 6)
+    assert compressor.tick() == 1
+    assert store.snapshot("测试群")["summary"] == long_summary
+    store.close()
+
+
+def test_summary_prompt_includes_length_limit(tmp_path):
+    store = MemoryStore(tmp_path / "memory.db")
+    summarizer = FakeSummarizer()
+    compressor = Compressor(
+        store, _settings(summary_max_chars=100), summarizer
+    )
+    _fill(store, 6)
+    compressor.tick()
+    system_prompt = summarizer.messages[0]["content"]
+    assert "摘要正文不超过 100 字" in system_prompt
     store.close()

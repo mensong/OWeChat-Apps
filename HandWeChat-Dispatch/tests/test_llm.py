@@ -99,6 +99,10 @@ class LLMRewriteTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(rewrite)
         self.assertEqual(rewrite.content, "12:00提醒我吃饭")
         self.assertEqual(rewrite.command, "提醒")
+        self.assertEqual(
+            recorder.requests[0]["chat_template_kwargs"],
+            {"enable_thinking": False},
+        )
 
     async def test_dotted_time_is_normalized(self) -> None:
         recorder = Recorder(
@@ -325,6 +329,19 @@ class LLMRewriteTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(second.cached)
         self.assertEqual(second.content, "看图")
 
+    async def test_time_slot_not_cached(self) -> None:
+        payload = {
+            "matched": True,
+            "command": "提醒",
+            "confidence": 0.9,
+            "slots": {"time": "2026-11-18 15:00", "message": "收船"},
+        }
+        recorder = Recorder([completion(payload), completion(payload)])
+        async with make_normalizer(recorder) as normalizer:
+            await normalizer.rewrite("6小时后叫我收船")
+            await normalizer.rewrite("6小时后叫我收船")
+        self.assertEqual(len(recorder.requests), 2)
+
     async def test_negative_cache(self) -> None:
         recorder = Recorder([completion({"matched": False})])
         async with make_normalizer(recorder) as normalizer:
@@ -343,6 +360,7 @@ class LLMRewriteTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("看图", system)
         self.assertIn("随便", user)
         self.assertIn("当前时间", user)
+        self.assertIn("相对时间换算示例", user)
 
     async def test_disabled_returns_none(self) -> None:
         recorder = Recorder([completion({"matched": False})])
@@ -404,6 +422,11 @@ class LLMConfigTest(unittest.TestCase):
         command = config.llm.commands[0]
         self.assertEqual(command.template, "{time}提醒我{message}")
         self.assertFalse(command.slots[1].required)
+        self.assertFalse(config.llm.enable_thinking)
+
+    def test_enable_thinking_override(self) -> None:
+        config = self.load(llm_config_dict(enable_thinking=True))
+        self.assertTrue(config.llm.enable_thinking)
 
     def test_enabled_without_commands(self) -> None:
         with self.assertRaises(ConfigError):

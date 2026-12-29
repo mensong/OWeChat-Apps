@@ -49,6 +49,9 @@ class Summarizer:
                 settings.max_tokens if max_tokens is None else max_tokens
             ),
             "stream": False,
+            "chat_template_kwargs": {
+                "enable_thinking": settings.enable_thinking
+            },
         }
         payload = json.dumps(body, ensure_ascii=False).encode("utf-8")
         headers = {"Content-Type": "application/json; charset=utf-8"}

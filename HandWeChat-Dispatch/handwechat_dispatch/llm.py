@@ -17,7 +17,7 @@ import time
 import unicodedata
 from collections import OrderedDict
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Optional
 
 import httpx
@@ -33,7 +33,7 @@ _PROMPT_HEADER = """\
 - 普通聊天、提问、吐槽、与指令无关的内容一律不命中；拿不准就不要匹配。
 - 不要编造槽位；用户没说的内容不要补。
 - 时间统一改写成机器人能识别的格式：HH:MM；明天用「明天HH:MM」；带日期用「YYYY-MM-DD HH:MM」；周期提醒用点分隔的 cron 表达式。
-- 相对时间（如半小时后）按当前时间换算成上面的格式。
+- 用户消息开头给出了当前时间。相对时间必须据此换算成带日期的「YYYY-MM-DD HH:MM」，跨天时日期要正确；不要把「N小时后」「N分钟之后」「过N个钟头」「一个半小时后」这类说法原样输出。
 - 槽位值不要包含 @机器人、引号或换行。
 - 如果消息里有「他/她/这个/刚才/再来一次」等指代，可以参考给出的最近聊天记录理解，但只处理当前消息。
 
@@ -90,6 +90,7 @@ class LLMSettings:
     max_input_chars: int = 500
     cache_size: int = 256
     json_mode: bool = False
+    enable_thinking: bool = False
     commands: tuple[IntentCommand, ...] = ()
 
     @property
@@ -171,7 +172,8 @@ class LLMNormalizer:
         latency_ms = int((time.monotonic() - started) * 1000)
         if rewrite is not None:
             rewrite = replace(rewrite, latency_ms=latency_ms)
-        self._cache_put(cache_key, rewrite)
+        if self._cacheable(rewrite):
+            self._cache_put(cache_key, rewrite)
 
         if rewrite is None:
             self.logger.info(
@@ -205,6 +207,9 @@ class LLMNormalizer:
             "temperature": settings.temperature,
             "max_tokens": settings.max_tokens,
             "stream": False,
+            "chat_template_kwargs": {
+                "enable_thinking": settings.enable_thinking
+            },
         }
         if settings.json_mode:
             payload["response_format"] = {"type": "json_object"}
@@ -309,6 +314,16 @@ class LLMNormalizer:
             latency_ms=0,
         )
 
+    def _cacheable(self, rewrite: Optional[LLMRewrite]) -> bool:
+        """含时间槽位的结果依赖当前时间，缓存后复用会变成过期时间。"""
+
+        if rewrite is None:
+            return True
+        command = self._commands.get(rewrite.command)
+        if command is None:
+            return True
+        return not any(slot.name.lower() == "time" for slot in command.slots)
+
     def _cache_put(self, text: str, value: Optional[LLMRewrite]) -> None:
         size = self.settings.cache_size
         if size <= 0:
@@ -339,8 +354,9 @@ def _build_system_prompt(settings: LLMSettings) -> str:
 
 
 def _build_user_message(text: str, context: str = "") -> str:
-    now = datetime.now().strftime("%Y-%m-%d %H:%M")
-    parts = [f"当前时间：{now}"]
+    now = datetime.now().replace(microsecond=0)
+    parts = [f"当前时间：{now:%Y-%m-%d %H:%M}"]
+    parts.append(_duration_examples(now))
     context = (context or "").strip()
     if context:
         parts.append(
@@ -348,6 +364,20 @@ def _build_user_message(text: str, context: str = "") -> str:
         )
     parts.append(f"用户消息：{text}")
     return "\n\n".join(parts)
+
+
+def _duration_examples(now: datetime) -> str:
+    """按当前时间给出相对时间的换算示例，减少模型心算偏差。"""
+
+    samples = (
+        ("6小时后", timedelta(hours=6)),
+        ("半小时后", timedelta(minutes=30)),
+        ("一个半小时后", timedelta(minutes=90)),
+    )
+    rendered = "；".join(
+        f"「{label}」= {now + delta:%Y-%m-%d %H:%M}" for label, delta in samples
+    )
+    return f"相对时间换算示例：{rendered}"
 
 
 def _loads_object(raw: str) -> dict:

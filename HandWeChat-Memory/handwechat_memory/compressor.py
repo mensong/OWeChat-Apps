@@ -82,7 +82,7 @@ class Compressor:
                 cut = self.store.apply_summary(
                     chat,
                     int(segment[-1]["id"]),
-                    summary[: settings.summary_max_chars],
+                    summary,
                 )
                 compressed = True
                 remaining = self.store.stats(chat)
@@ -142,8 +142,12 @@ class Compressor:
             f"已有摘要：\n{stats['summary'] or '（无）'}\n\n"
             f"需要并入摘要的新对话：\n{transcript}"
         )
+        system_prompt = (
+            f"{settings.prompt}\n"
+            f"摘要正文不超过 {settings.summary_max_chars} 字。"
+        )
         messages = [
-            {"role": "system", "content": settings.prompt},
+            {"role": "system", "content": system_prompt},
             {"role": "user", "content": prompt},
         ]
         return self.summarizer.complete(

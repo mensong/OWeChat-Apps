@@ -95,10 +95,13 @@ python -m venv .venv
 | `gateway.app_id` / `gateway.token` | 必须与网关配置一致 |
 | `gateway.rules` | 省略或 `[]` 都是全部匹配 |
 | `bot.names` | 机器人昵称，支持多个别名 |
-| `bot.system_prompt` | 机器人人格 |
+| `bot.persona_dir` | 人格提示词目录，默认 `personas`，每个 `.md` 文件一个人格；未配置且目录不存在时回退到 `bot.system_prompt` |
+| `bot.state_file` | 当前人格的持久化文件，默认 `data/persona_state.json`（相对配置文件目录） |
+| `bot.system_prompt` | 未提供人格目录时的旧版单人格提示词 |
 | `llm.base_url` / `llm.chat_path` / `llm.model` | OpenAI 兼容接口 |
 | `llm.temperature` / `llm.max_tokens` / `llm.timeout_seconds` | 模型参数 |
 | `llm.retries` / `llm.retry_backoff_seconds` | 网络错误和 5xx 的重试 |
+| `llm.enable_thinking` | 是否开启模型思考模式，默认 `false`；通过 `chat_template_kwargs.enable_thinking` 传给模型 |
 | `memory.enabled` | 是否启用共享记忆，默认 `false`；`config.json` 已设为 `true` |
 | `memory.base_url` / `memory.token` | 记忆服务地址与 token，需与 `HandWeChat-Memory/config.json` 的 `apps` 一致 |
 | `memory.timeout_seconds` | 读取记忆的超时，默认 1.0 |
@@ -111,6 +114,29 @@ python -m venv .venv
 | `reply.prefix` | 模型回复前缀，默认 `AI:`，置空则不加 |
 | `runtime.max_concurrency` | 全局同时进行的模型请求数 |
 | `runtime.min_confidence` | 低于该可信度的消息忽略，默认 1.0 |
+
+### 人格与切换
+
+人格定义在 `personas/*.md`，每个文件用简单头部声明名称、简介和是否默认：
+
+```markdown
+---
+name: 可爱软妹子
+description: 软萌黏人的邻家妹妹，爱撒娇，也会认真陪你聊天。
+default: true
+---
+
+（这里写系统提示词）
+```
+
+- `name` 必须唯一；`description` 用于列表展示；最多一个文件可以写 `default: true`，不写则按文件名排序取第一个为默认人格。
+- 当前人格是**全局**的：切换后所有聊天都用新人格，并写入 `bot.state_file`（默认 `data/persona_state.json`），重启后保留；状态文件损坏或人格被删除时回退默认人格。
+- 在群里发送指令，指令不调用模型，直接回复并带 `reply.prefix`，且不 @ 发言人；`@机器人` 可加可不加：
+  - `机器人列表`（或 `@bot 机器人列表`）：列出全部人格与简介，标注当前人格。
+  - `切换机器人-人格名`（或 `@bot 切换机器人-人格名`）：切换全局人格；分隔符支持 `-`、`－`、`—`、`：`、空格或直接连写，名称两侧的引号可省略。人格不存在时回复可选列表。
+  - 不加 @ 时必须是整条消息完全匹配指令，普通聊天不会触发。
+- 内置人格：`微信群AI助手`（默认）、`可爱软妹子`、`黑丝御姐`、`体贴暖男`、`好色渣男`，均在 `personas/` 下。
+- 切换只影响后续回复的 system 提示词，历史记忆保持不变。
 
 ## 四、运行
 
@@ -141,6 +167,7 @@ powershell -ExecutionPolicy Bypass -File start.ps1
 - 只有正文包含 `@饭人休闲传`、`＠饭人休闲传`、`@ 饭人休闲传` 等提及形式时才回复。
 - 多个别名按最长优先匹配；命中的 @ 提及会被去掉，只用来判断是否回复。
 - 只有 @ 没有正文时，回复 `reply.empty_mention_reply`。
+- `机器人列表` 和 `切换机器人-人格名` 作为人格指令直接处理，不调用模型，也不会带上 @ 发言人；不加 @ 时整条消息完全匹配才会触发。
 - 消息带上发送者（`张三：内容`）；连续多人发言在喂给模型时会合并成一段 user 消息。
 
 ### 记忆与压缩
@@ -164,6 +191,10 @@ powershell -ExecutionPolicy Bypass -File start.ps1
 - 模型回复按 `reply.max_chars` 在段落/句末切分，逐条通过网关发送。
 - 模型回复前加 `reply.prefix`（默认 `AI:`）以区分其他应用的消息；切分后每条都加，
   前缀字数计入 `max_chars`。`reply.error_reply` 和空 @ 提示不加前缀。
+- 模型自己吐出的开场装饰会先被清掉再加前缀：开头重复的 `AI:`、`[机器人:…]`
+  和 `[@某人]` 标签都会被剥离，避免出现 `AI: AI: AI: …` 这样的叠加。
+- 记忆里的历史同样处理：本应用回复开头的发送前缀在拼 prompt 前剥离，防止模型
+  照着历史模仿前缀；`system_prompt` 末尾也会追加格式约束。
 - 模型超时或报错时发送 `reply.error_reply`，本次失败不影响后续消息。
 - 每个聊天一条串行队列，保证同一会话的回复按到达顺序生成和发送。
 - 网关断线期间未发出的回复不会补发；重连后新消息正常处理。

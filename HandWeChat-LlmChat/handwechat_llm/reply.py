@@ -6,6 +6,39 @@ from __future__ import annotations
 import re
 
 _SENTENCE_END = re.compile(r"(?<=[。！？!?；;…])")
+_BOT_TAG = re.compile(r"^\s*\[机器人[:：][^\]\n]*\]\s*")
+_MENTION_TAG = re.compile(r"^\s*\[@[^\]\n]*\]\s*")
+
+
+def strip_prefix(text: str, prefix: str) -> str:
+    """去掉开头重复出现的前缀，如 `AI: AI: 正文` -> `正文`。"""
+
+    text = text or ""
+    body = (prefix or "").strip().rstrip(":：").strip()
+    if not body:
+        return text
+    pattern = re.compile(
+        r"^\s*" + re.escape(body) + r"\s*[:：]\s*", re.IGNORECASE
+    )
+    while True:
+        stripped = pattern.sub("", text, count=1)
+        if stripped == text:
+            return text
+        text = stripped
+
+
+def strip_decorations(text: str, prefix: str = "") -> str:
+    """去掉模型开场自带的前缀、`[机器人:x]` 标签和 `[@某人]` 标签。"""
+
+    text = (text or "").lstrip()
+    while text:
+        original = text
+        text = strip_prefix(text, prefix).lstrip()
+        text = _BOT_TAG.sub("", text, count=1).lstrip()
+        text = _MENTION_TAG.sub("", text, count=1).lstrip()
+        if text == original:
+            break
+    return text
 
 
 def split_reply(text: str, max_chars: int) -> list[str]:

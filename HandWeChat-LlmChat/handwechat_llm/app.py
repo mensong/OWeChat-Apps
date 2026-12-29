@@ -14,11 +14,13 @@ from .config import AppConfig
 from .chat_title import normalize_chat_title
 from .llm import LLMClient
 from .memory import MemoryContext, MemoryContextClient
-from .reply import split_reply
+from .persona import PersonaManager, parse_command
+from .reply import split_reply, strip_decorations, strip_prefix
 from .trigger import find_bot_mention
 
 _JOB_REPLY = "reply"
 _JOB_HINT = "hint"
+_JOB_COMMAND = "command"
 
 
 @dataclass(frozen=True)
@@ -47,6 +49,12 @@ class LLMApp:
         self.llm = llm or LLMClient(config.llm, self.logger)
         self.memory = memory or MemoryContextClient(
             config.memory, config.gateway.app_id, self.logger
+        )
+        self.personas = PersonaManager(
+            config.bot.personas,
+            config.bot.default_persona,
+            config.bot.persona_state_path,
+            self.logger,
         )
 
         rules = (
@@ -125,10 +133,15 @@ class LLMApp:
             return Decision.rewrite()
 
         matched, prompt = find_bot_mention(offer.content, self.config.bot.names)
+        command = parse_command(prompt)
         if offer.dispatch_id and not self._remember_dispatch(offer.dispatch_id):
-            return Decision.consume() if matched else Decision.rewrite()
+            return (
+                Decision.consume()
+                if matched or command is not None
+                else Decision.rewrite()
+            )
 
-        if not matched:
+        if not matched and command is None:
             self.logger.debug(
                 "跳过未 @ 消息 chat=%s type=%s sender=%s 长度=%d",
                 chat,
@@ -138,15 +151,30 @@ class LLMApp:
             )
             return Decision.rewrite()
 
-        self.logger.info(
-            "收到 @ 消息 dispatch=%s chat=%s type=%s sender=%s 正文长度=%d",
-            offer.dispatch_id,
-            chat,
-            chat_type,
-            offer.sender,
-            len(prompt),
-        )
-        kind = _JOB_REPLY if prompt else _JOB_HINT
+        if command is not None:
+            self.logger.info(
+                "收到人格指令 dispatch=%s chat=%s type=%s sender=%s 指令=%s",
+                offer.dispatch_id,
+                chat,
+                chat_type,
+                offer.sender,
+                command.kind,
+            )
+        else:
+            self.logger.info(
+                "收到 @ 消息 dispatch=%s chat=%s type=%s sender=%s 正文长度=%d",
+                offer.dispatch_id,
+                chat,
+                chat_type,
+                offer.sender,
+                len(prompt),
+            )
+        if command is not None:
+            kind = _JOB_COMMAND
+        elif prompt:
+            kind = _JOB_REPLY
+        else:
+            kind = _JOB_HINT
         self._enqueue(
             _Job(
                 kind=kind,
@@ -225,6 +253,8 @@ class LLMApp:
                         await self._send_chunk(
                             chat, job.dispatch_id, job.sender, hint, 0
                         )
+                elif job.kind == _JOB_COMMAND:
+                    await self._process_command(job)
                 else:
                     await self._process_reply(job)
             except asyncio.CancelledError:
@@ -255,7 +285,56 @@ class LLMApp:
             await self._send_fallback(job, self.config.reply.error_reply)
             return
 
+        await self._send_reply_text(
+            job, reply, mention_sender=self.config.reply.mention_sender
+        )
+
+    async def _process_command(self, job: _Job) -> None:
+        command = parse_command(job.prompt)
+        if command is None:
+            return
+        if command.kind == "list":
+            text = self.personas.render_list()
+        elif not command.name:
+            text = "用法：切换机器人-人格名。\n\n" + self.personas.render_list()
+        else:
+            persona = self.personas.switch(command.name)
+            if persona is None:
+                self.logger.info(
+                    "人格不存在 dispatch=%s name=%r",
+                    job.dispatch_id,
+                    command.name,
+                )
+                text = (
+                    f"没有找到人格「{command.name}」。\n\n"
+                    + self.personas.render_list()
+                )
+            else:
+                self.logger.info(
+                    "切换人格 dispatch=%s 当前=%s",
+                    job.dispatch_id,
+                    persona.name,
+                )
+                text = f"已切换人格为「{persona.name}」：{persona.description}"
+        await self._send_reply_text(job, text, mention_sender=False)
+
+    async def _send_reply_text(
+        self, job: _Job, reply: str, *, mention_sender: bool
+    ) -> None:
         prefix = self.config.reply.prefix.strip()
+        decorated = reply
+        reply = strip_decorations(reply, prefix)
+        if decorated != reply:
+            self.logger.info(
+                "清理模型自带装饰 dispatch=%s 原开头=%r",
+                job.dispatch_id,
+                decorated[:20],
+            )
+        if not reply:
+            self.logger.warning("回复内容为空 dispatch=%s", job.dispatch_id)
+            await self._send_fallback(job, self.config.reply.error_reply)
+            return
+
         budget = self.config.reply.max_chars
         if prefix:
             budget = max(budget - len(prefix) - 1, 1)
@@ -265,7 +344,7 @@ class LLMApp:
                 chunk = f"{prefix} {chunk}"
             if (
                 index == 0
-                and self.config.reply.mention_sender
+                and mention_sender
                 and _can_mention(job.sender)
             ):
                 chunk = f"[@{job.sender}] {chunk}"
@@ -276,22 +355,29 @@ class LLMApp:
     def _build_messages(
         self, job: _Job, context: MemoryContext | None
     ) -> list[dict]:
-        system = self.config.bot.system_prompt
-        system += f"\n\n当前聊天：{job.chat}"
+        persona = self.personas.current
+        system = persona.prompt
+        system += f"\n\n当前聊天：{job.chat}\n当前人格：{persona.name}"
         if (
             context is not None
             and context.summary
             and self.config.memory.include_summary
         ):
             system += f"\n\n【此前对话摘要】\n{context.summary}"
+        system += (
+            "\n\n【格式要求】回复正文直接说话，不要以「AI:」等前缀开头，"
+            "也不要输出「[机器人:…]」「[@…]」这类标签。"
+        )
         if self.config.memory.enabled:
             system += (
                 "\n\n【注意】聊天记录中以「[机器人:应用ID]」开头的是"
-                "其他机器人的回复，不是你自己的发言。"
+                "其他机器人的回复，不是你自己的发言；不要模仿它们的格式，"
+                "也不要复述它们的内容。"
             )
         rendered: list[dict] = (
             list(context.messages) if context is not None else []
         )
+        rendered = self._strip_history_prefix(rendered)
         if (
             context is None
             or not job.message_id
@@ -304,6 +390,25 @@ class LLMApp:
             )
             rendered.append({"role": "user", "content": line})
         return [{"role": "system", "content": system}, *rendered]
+
+    def _strip_history_prefix(self, messages: list[dict]) -> list[dict]:
+        """去掉历史里本应用回复的发送前缀，避免模型模仿该格式。"""
+
+        prefix = self.config.reply.prefix.strip()
+        if not prefix:
+            return messages
+        cleaned: list[dict] = []
+        for message in messages:
+            if message.get("role") == "assistant":
+                content = strip_prefix(
+                    str(message.get("content") or ""), prefix
+                ).strip()
+                if not content:
+                    continue
+                if content != message.get("content"):
+                    message = {**message, "content": content}
+            cleaned.append(message)
+        return cleaned
 
     # ---- 发送 ----
 
@@ -361,6 +466,12 @@ class LLMApp:
             "机器人别名=%s 规则=%s",
             list(config.bot.names),
             list(config.gateway.rules or ()),
+        )
+        self.logger.info(
+            "人格 当前=%s 默认=%s 可选=%s",
+            self.personas.current.name,
+            self.personas.default.name,
+            [persona.name for persona in self.personas.personas],
         )
         self.logger.info(
             "模型 endpoint=%s model=%s key=%s",

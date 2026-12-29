@@ -66,13 +66,14 @@
     "max_input_chars": 500,
     "cache_size": 256,
     "json_mode": false,
+    "enable_thinking": false,
     "commands": [
       {
         "name": "提醒",
         "description": "让机器人在指定时间提醒某人做某事",
         "template": "{time}提醒我{message}",
         "slots": {
-          "time": "触发时间：HH:MM；明天用「明天HH:MM」；带日期用「YYYY-MM-DD HH:MM」；周期提醒用点分隔的 cron 表达式",
+          "time": "触发时间：HH:MM；明天用「明天HH:MM」；带日期或相对时间用「YYYY-MM-DD HH:MM」，相对时间按当前时间换算（如「6小时后」「半小时后」「一个半小时后」），跨天日期要正确；周期提醒用点分隔的 cron 表达式",
           "message": {
             "description": "去掉时间后剩下的提醒内容",
             "required": false
@@ -80,7 +81,9 @@
         },
         "examples": [
           "12:00叫我吃饭 -> {\"matched\": true, \"command\": \"提醒\", \"confidence\": 0.95, \"slots\": {\"time\": \"12:00\", \"message\": \"吃饭\"}}",
-          "9.59吃饭闹钟 -> {\"matched\": true, \"command\": \"提醒\", \"confidence\": 0.9, \"slots\": {\"time\": \"9:59\", \"message\": \"吃饭\"}}"
+          "9.59吃饭闹钟 -> {\"matched\": true, \"command\": \"提醒\", \"confidence\": 0.9, \"slots\": {\"time\": \"9:59\", \"message\": \"吃饭\"}}",
+          "当前时间 2026-01-01 09:00，6小时之后叫我收船 -> {\"matched\": true, \"command\": \"提醒\", \"confidence\": 0.9, \"slots\": {\"time\": \"2026-01-01 15:00\", \"message\": \"收船\"}}",
+          "当前时间 2026-01-01 22:00，一个半小时后叫我收船 -> {\"matched\": true, \"command\": \"提醒\", \"confidence\": 0.9, \"slots\": {\"time\": \"2026-01-01 23:30\", \"message\": \"收船\"}}"
         ]
       },
       {

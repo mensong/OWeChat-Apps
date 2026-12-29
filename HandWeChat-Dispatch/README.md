@@ -200,8 +200,9 @@ python scripts/build_glyph_confusions.py --model-dir zh-glyph-similarity-model
 | `retry_backoff_seconds` | `0.3` | 重试间隔。 |
 | `min_confidence` | `0.7` | 低于该置信度按不相关处理。 |
 | `max_input_chars` | `500` | 超过长度的消息不调用模型。 |
-| `cache_size` | `256` | 相同文本的结果缓存条数，`0` 表示不缓存。 |
+| `cache_size` | `256` | 相同文本的结果缓存条数；含 `time` 槽位的归一结果不缓存，`0` 表示不缓存。 |
 | `json_mode` | `false` | 是否发送 `response_format: json_object`。 |
+| `enable_thinking` | `false` | 是否开启模型思考模式；通过 `chat_template_kwargs.enable_thinking` 传给模型。 |
 | `commands` | `[]` | 允许模型选择的标准指令目录。 |
 
 每条指令：
@@ -212,7 +213,7 @@ python scripts/build_glyph_confusions.py --model-dir zh-glyph-similarity-model
   "description": "让机器人在指定时间提醒某人做某事",
   "template": "{time}提醒我{message}",
   "slots": {
-    "time": "触发时间：HH:MM；明天用「明天HH:MM」",
+    "time": "触发时间：HH:MM；明天用「明天HH:MM」；相对时间换算成「YYYY-MM-DD HH:MM」",
     "message": {"description": "提醒内容", "required": false}
   },
   "examples": ["9.59吃饭闹钟 -> {time: 9:59, message: 吃饭}"]
@@ -223,6 +224,10 @@ python scripts/build_glyph_confusions.py --model-dir zh-glyph-similarity-model
 - 槽位默认必填，写成 `{"required": false}` 表示可为空。
 - 名为 `time` 的槽位会再做一次格式归一：`9.59`、`9：59`、`9点`、`12点半`
   分别变成 `9:59`、`9:59`、`9:00`、`12:30`。
+- 用户消息首行会带上「当前时间」和按该时间生成的相对时间换算示例，要求模型把
+  「6小时后」「半小时后」「一个半小时后」这类说法换算成带日期的
+  `YYYY-MM-DD HH:MM`，跨天日期要正确。
+- 含 `time` 槽位的归一结果不进入缓存：结果依赖当前时间，缓存复用会变成过期时间。
 - 模型只能从 `commands` 里选；选不到、JSON 不合法或请求失败都会原样放行。
 
 示例：
@@ -230,6 +235,7 @@ python scripts/build_glyph_confusions.py --model-dir zh-glyph-similarity-model
 ```text
 @饭人休闲传 12:00叫我吃饭   -> @bot 12:00提醒我吃饭
 @饭人休闲传 9.59吃饭闹钟    -> @bot 9:59提醒我吃饭
+@饭人休闲传 6小时之后叫我收船 -> @bot 2026-01-01 15:00提醒我收船
 @bot 来张图                 -> @bot 看图
 @bot 今天天气怎么样          -> 原样放行
 ```
@@ -241,8 +247,9 @@ python scripts/build_glyph_confusions.py --model-dir zh-glyph-similarity-model
 ```
 
 > 网关超时：这一层会占用单条消息的处理时间，必须把网关给 dispatch 的
-> `timeout_ms` 调到大于 `timeout_seconds`（建议 5000），并相应放大
-> `round_deadline_ms`（建议 10000）。否则网关按超时处理，改写结果会被丢弃。
+> `timeout_ms` 调到大于 `timeout_seconds`（建议 `timeout_seconds * 1000 + 5000`，
+> 当前配置 15s 对应 20000），并相应放大 `round_deadline_ms`（再留 5000 余量，
+> 建议 25000）。否则网关按超时处理，改写结果会被丢弃。
 
 ### memory
 

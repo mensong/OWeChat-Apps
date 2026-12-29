@@ -79,7 +79,7 @@ class _FakeMemory:
         self.closed = True
 
 
-def _config(tmp_path, url, reply=None, memory=None):
+def _config(tmp_path, url, reply=None, memory=None, bot=None):
     data = {
         "gateway": {
             "url": url,
@@ -101,6 +101,8 @@ def _config(tmp_path, url, reply=None, memory=None):
         data["reply"] = reply
     if memory is not None:
         data["memory"].update(memory)
+    if bot is not None:
+        data["bot"].update(bot)
     return config_from_dict(data, tmp_path)
 
 
@@ -490,3 +492,279 @@ def test_no_memory_sends_only_current_message(tmp_path):
         "role": "user",
         "content": "张三：@饭人休闲传 你好",
     }
+
+
+def test_model_decorations_are_stripped(tmp_path):
+    config = _config(tmp_path, "ws://127.0.0.1:9/never")
+    client = _DummyClient(chat_type="group", title="测试群")
+    app = LLMApp(
+        config,
+        llm=_FixedLLM("AI: AI: [机器人:social-game] AI 毒鸡汤：随便说说"),
+        client=client,
+    )
+    asyncio.run(app._process_reply(_reply_job()))
+    assert [text for text, _ in client.sent] == ["AI: AI 毒鸡汤：随便说说"]
+
+
+def test_decorations_only_reply_falls_back(tmp_path):
+    config = _config(tmp_path, "ws://127.0.0.1:9/never")
+    client = _DummyClient(chat_type="group", title="测试群")
+    app = LLMApp(config, llm=_FixedLLM("AI: "), client=client)
+    asyncio.run(app._process_reply(_reply_job()))
+    assert [text for text, _ in client.sent] == [
+        "抱歉，模型暂时不可用，请稍后再试。"
+    ]
+
+
+def test_history_prefix_is_stripped(tmp_path):
+    config = _config(
+        tmp_path, "ws://127.0.0.1:9/never", memory={"enabled": True}
+    )
+    context = MemoryContext(
+        messages=[
+            {"role": "user", "content": "张三：旧消息"},
+            {"role": "assistant", "content": "AI: AI: 旧回复"},
+            {
+                "role": "assistant",
+                "content": "[机器人:social-game] 转账成功",
+            },
+        ],
+        ids={"m1"},
+    )
+    llm = _CapturingLLM()
+    app = LLMApp(
+        config,
+        llm=llm,
+        client=_DummyClient(chat_type="group", title="测试群"),
+        memory=_FakeMemory(context),
+    )
+    asyncio.run(app._process_reply(_reply_job()))
+    assert llm.messages[1:4] == [
+        {"role": "user", "content": "张三：旧消息"},
+        {"role": "assistant", "content": "旧回复"},
+        {"role": "assistant", "content": "[机器人:social-game] 转账成功"},
+    ]
+
+
+def test_system_prompt_forbids_decorations(tmp_path):
+    config = _config(tmp_path, "ws://127.0.0.1:9/never")
+    llm = _CapturingLLM()
+    app = LLMApp(
+        config,
+        llm=llm,
+        client=_DummyClient(chat_type="group", title="测试群"),
+    )
+    asyncio.run(app._process_reply(_reply_job()))
+    system = llm.messages[0]["content"]
+    assert "格式要求" in system
+    assert "[机器人:…]" in system
+
+
+def _write_personas(tmp_path):
+    personas_dir = tmp_path / "personas"
+    personas_dir.mkdir(exist_ok=True)
+    (personas_dir / "a.md").write_text(
+        "---\nname: 测试助手\ndescription: 默认助手\ndefault: true\n---\n\n"
+        "助手提示词\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    (personas_dir / "b.md").write_text(
+        "---\nname: 可爱软妹子\ndescription: 软萌妹妹\n---\n\n软妹提示词\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    return personas_dir
+
+
+def _command_job(prompt, sender="张三"):
+    return _Job(
+        kind="command",
+        chat="测试群",
+        sender=sender,
+        content=f"@饭人休闲传 {prompt}",
+        prompt=prompt,
+        dispatch_id="d1",
+        offer_id="o1",
+        message_id="m1",
+    )
+
+
+def test_persona_list_command(tmp_path):
+    _write_personas(tmp_path)
+    config = _config(
+        tmp_path,
+        "ws://127.0.0.1:9/never",
+        reply={"mention_sender": True},
+        bot={"persona_dir": "personas"},
+    )
+    client = _DummyClient(chat_type="group", title="测试群")
+    app = LLMApp(config, llm=_NoopLLM(), client=client)
+    asyncio.run(app._process_command(_command_job("机器人列表")))
+    assert len(client.sent) == 1
+    text = client.sent[0][0]
+    assert text.startswith("AI: 当前人格：测试助手")
+    assert "1. 测试助手（当前）：默认助手" in text
+    assert "2. 可爱软妹子：软萌妹妹" in text
+    assert "[@张三]" not in text
+
+
+def test_persona_switch_command_persists_and_changes_prompt(tmp_path):
+    _write_personas(tmp_path)
+    state = tmp_path / "persona_state.json"
+    config = _config(
+        tmp_path,
+        "ws://127.0.0.1:9/never",
+        bot={"persona_dir": "personas", "state_file": str(state)},
+    )
+    client = _DummyClient(chat_type="group", title="测试群")
+    app = LLMApp(config, llm=_NoopLLM(), client=client)
+    asyncio.run(
+        app._process_command(_command_job("切换机器人-可爱软妹子"))
+    )
+    assert [text for text, _ in client.sent] == [
+        "AI: 已切换人格为「可爱软妹子」：软萌妹妹"
+    ]
+    assert json.loads(state.read_text(encoding="utf-8")) == {
+        "persona": "可爱软妹子"
+    }
+
+    llm = _CapturingLLM()
+    reloaded = LLMApp(
+        config,
+        llm=llm,
+        client=_DummyClient(chat_type="group", title="测试群"),
+    )
+    asyncio.run(reloaded._process_reply(_reply_job()))
+    system = llm.messages[0]["content"]
+    assert system.startswith("软妹提示词")
+    assert "当前人格：可爱软妹子" in system
+
+
+def test_persona_switch_unknown_and_missing_name(tmp_path):
+    _write_personas(tmp_path)
+    config = _config(
+        tmp_path,
+        "ws://127.0.0.1:9/never",
+        bot={"persona_dir": "personas"},
+    )
+    client = _DummyClient(chat_type="group", title="测试群")
+    app = LLMApp(config, llm=_NoopLLM(), client=client)
+    asyncio.run(app._process_command(_command_job("切换机器人-不存在")))
+    asyncio.run(app._process_command(_command_job("切换机器人")))
+    unknown, usage = [text for text, _ in client.sent]
+    assert unknown.startswith("AI: 没有找到人格「不存在」。")
+    assert "2. 可爱软妹子：软萌妹妹" in unknown
+    assert usage.startswith("AI: 用法：切换机器人-人格名。")
+    assert app.personas.current.name == "测试助手"
+
+
+def test_persona_command_end_to_end(tmp_path):
+    _write_personas(tmp_path)
+    config = _config(
+        tmp_path,
+        "ws://127.0.0.1:9/never",
+        bot={"persona_dir": "personas"},
+    )
+    client = _DummyClient(chat_type="group", title="测试群")
+    app = LLMApp(config, llm=_NoopLLM(), client=client)
+    offer = SimpleNamespace(
+        confidence=1.0,
+        message_id="1",
+        content="@饭人休闲传 切换机器人－可爱软妹子",
+        sender="张三",
+        dispatch_id="d1",
+        offer_id="o1",
+        message={"type": "text"},
+    )
+
+    async def run():
+        decision = app._on_offer(offer)
+        assert decision.action == "consume"
+        await asyncio.sleep(0.2)
+        await app.stop()
+
+    asyncio.run(run())
+    assert len(client.sent) == 1
+    assert client.sent[0][0] == "AI: 已切换人格为「可爱软妹子」：软萌妹妹"
+
+
+def test_bare_persona_command_without_mention(tmp_path):
+    _write_personas(tmp_path)
+    config = _config(
+        tmp_path,
+        "ws://127.0.0.1:9/never",
+        bot={"persona_dir": "personas"},
+    )
+    client = _DummyClient(chat_type="group", title="测试群")
+    app = LLMApp(config, llm=_NoopLLM(), client=client)
+    offer = SimpleNamespace(
+        confidence=1.0,
+        message_id="1",
+        content="切换机器人-可爱软妹子",
+        sender="张三",
+        dispatch_id="d1",
+        offer_id="o1",
+        message={"type": "text"},
+    )
+
+    async def run():
+        decision = app._on_offer(offer)
+        assert decision.action == "consume"
+        await asyncio.sleep(0.2)
+        await app.stop()
+
+    asyncio.run(run())
+    assert len(client.sent) == 1
+    assert client.sent[0][0] == "AI: 已切换人格为「可爱软妹子」：软萌妹妹"
+
+
+def test_bare_manager_list_command_without_mention(tmp_path):
+    _write_personas(tmp_path)
+    config = _config(
+        tmp_path,
+        "ws://127.0.0.1:9/never",
+        bot={"persona_dir": "personas"},
+    )
+    client = _DummyClient(chat_type="group", title="测试群")
+    app = LLMApp(config, llm=_NoopLLM(), client=client)
+    offer = SimpleNamespace(
+        confidence=1.0,
+        message_id="1",
+        content="机器人列表",
+        sender="张三",
+        dispatch_id="d1",
+        offer_id="o1",
+        message={"type": "text"},
+    )
+
+    async def run():
+        decision = app._on_offer(offer)
+        assert decision.action == "consume"
+        await asyncio.sleep(0.2)
+        await app.stop()
+
+    asyncio.run(run())
+    assert len(client.sent) == 1
+    assert client.sent[0][0].startswith("AI: 当前人格：测试助手")
+
+
+def test_non_command_without_mention_still_ignored(tmp_path):
+    _write_personas(tmp_path)
+    config = _config(
+        tmp_path,
+        "ws://127.0.0.1:9/never",
+        bot={"persona_dir": "personas"},
+    )
+    client = _DummyClient(chat_type="group", title="测试群")
+    app = LLMApp(config, llm=_NoopLLM(), client=client)
+    offer = SimpleNamespace(
+        confidence=1.0,
+        message_id="1",
+        content="今天天气不错",
+        sender="张三",
+        dispatch_id="d1",
+        offer_id="o1",
+        message={"type": "text"},
+    )
+    assert app._on_offer(offer).action == "rewrite"
