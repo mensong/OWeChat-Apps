@@ -1,0 +1,1 @@
+python -m owechat_dispatch run --config config.json

@@ -1,6 +1,6 @@
 ﻿#Requires -Version 5.1
 <#
-  下游应用一键启停（HandWeChat 网关消费方）
+  下游应用一键启停（OWeChat 网关消费方）
 
   用法：
     apps.bat                   菜单（双击）
@@ -15,11 +15,11 @@
     apps.bat stop memory       停止记忆服务（停止全部不会停它）
 
   说明：
-    - 各应用目录在本脚本同级目录（HandWeChat-Apps）下；license-bot 例外，位于 ..\WindowUse\server。
+    - 各应用目录在本脚本同级目录（OWeChat-Apps）下；license-bot 例外，位于 ..\WindowUse\server。
     - 启动时如果发现同一应用有多个实例，会先全部停掉再启动一个，避免 4009 互踢。
     - license-bot 的网关地址显式指到 $LicenseGateway（脚本原默认指向旧地址）。
-    - 启动任一应用前会先确保 HandWeChat-Database 已启动且健康；停止全部不会停数据库。
-    - 启动任一应用前会尝试启动 HandWeChat-Memory；停止全部同样不会停它。记忆服务不可用时应用照常运行，只是没有历史上下文。
+    - 启动任一应用前会先确保 OWeChat-Database 已启动且健康；停止全部不会停数据库。
+    - 启动任一应用前会尝试启动 OWeChat-Memory；停止全部同样不会停它。记忆服务不可用时应用照常运行，只是没有历史上下文。
 #>
 [CmdletBinding()]
 param(
@@ -41,7 +41,7 @@ function Resolve-Python {
 $PythonGlobal = Resolve-Python
 
 function Get-DatabaseInfo {
-    $dir = Join-Path $Root "HandWeChat-Database"
+    $dir = Join-Path $Root "OWeChat-Database"
     $address = "127.0.0.1"
     $port = 8101
     $configPath = Join-Path $dir "config.json"
@@ -94,7 +94,7 @@ function Wait-DatabaseHealthy([int]$TimeoutSeconds = 10) {
 }
 
 function Get-MemoryInfo {
-    $dir = Join-Path $Root "HandWeChat-Memory"
+    $dir = Join-Path $Root "OWeChat-Memory"
     $address = "127.0.0.1"
     $port = 8102
     $configPath = Join-Path $dir "config.json"
@@ -166,7 +166,7 @@ function Start-Memory {
         return
     }
     if (-not (Wait-MemoryHealthy 10)) {
-        Write-Host "  memory：健康检查失败，记忆功能将降级（日志：HandWeChat-Memory\data\logs\memory.log）" -ForegroundColor Yellow
+        Write-Host "  memory：健康检查失败，记忆功能将降级（日志：OWeChat-Memory\data\logs\memory.log）" -ForegroundColor Yellow
     }
 }
 
@@ -193,18 +193,18 @@ function Start-Database {    $db = Get-DatabaseInfo
 
 # Args 里的 {script} 会替换成应用的绝对脚本路径，便于按命令行精确识别进程
 $Apps = @(
-    [pscustomobject]@{ Id = "database";    Dir = "HandWeChat-Database";    Venv = $false; Args = @("-X", "utf8", "-m", "handwechat_database", "--config", "config.json"); Match = "handwechat_database"; Gateway = $false }
-    [pscustomobject]@{ Id = "memory";      Dir = "HandWeChat-Memory";      Venv = $false; Args = @("-X", "utf8", "-m", "handwechat_memory", "--config", "config.json"); Match = "handwechat_memory"; Gateway = $false }
-    [pscustomobject]@{ Id = "dispatch";    Dir = "HandWeChat-Dispatch";    Venv = $false; Args = @("-m", "handwechat_dispatch", "run", "--config", "config.json"); Match = "handwechat_dispatch" }
-    [pscustomobject]@{ Id = "anti-recall"; Dir = "HandWeChat-AntiRecall";  Venv = $false; Args = @("{script}"); Match = "HandWeChat-AntiRecall\main.py" }
-    [pscustomobject]@{ Id = "images";      Dir = "HandWeChat-Images";      Venv = $false; Args = @("{script}"); Match = "HandWeChat-Images\main.py" }
-    [pscustomobject]@{ Id = "number-bomb"; Dir = "HandWeChat-NumBomb";     Venv = $false; Args = @("{script}"); Match = "HandWeChat-NumBomb\main.py" }
-    [pscustomobject]@{ Id = "reminder";    Dir = "HandWeChat-Remind";      Venv = $false; Args = @("{script}"); Match = "HandWeChat-Remind\main.py" }
-	[pscustomobject]@{ Id = "dice-game";   Dir = "HandWeChat-DisBo";       Venv = $false; Args = @("{script}"); Match = "HandWeChat-DisBo\main.py" }
-    [pscustomobject]@{ Id = "social-game"; Dir = "HandWeChat-SocialGame";              Venv = $false; Args = @("-X", "utf8", "-m", "game.main"); Match = "game.main" }
-    [pscustomobject]@{ Id = "llm-chat";    Dir = "HandWeChat-LlmChat";         Venv = $true;  Args = @("-m", "handwechat_llm", "--config", "config.json"); Match = "handwechat_llm" }
-    [pscustomobject]@{ Id = "monopoly";    Dir = "HandWeChat-Monopoly";    Venv = $true;  Args = @("-m", "monopoly"); Match = "-m monopoly" }
-    [pscustomobject]@{ Id = "stock-game";  Dir = "HandWeChat-VirtualFinancialSystem"; Venv = $true; Args = @("-m", "stock_game", "--config", "config.json"); Match = "-m stock_game" }
+    [pscustomobject]@{ Id = "database";    Dir = "OWeChat-Database";    Venv = $false; Args = @("-X", "utf8", "-m", "owechat_database", "--config", "config.json"); Match = "owechat_database"; Gateway = $false }
+    [pscustomobject]@{ Id = "memory";      Dir = "OWeChat-Memory";      Venv = $false; Args = @("-X", "utf8", "-m", "owechat_memory", "--config", "config.json"); Match = "owechat_memory"; Gateway = $false }
+    [pscustomobject]@{ Id = "dispatch";    Dir = "OWeChat-Dispatch";    Venv = $false; Args = @("-m", "owechat_dispatch", "run", "--config", "config.json"); Match = "owechat_dispatch" }
+    [pscustomobject]@{ Id = "anti-recall"; Dir = "OWeChat-AntiRecall";  Venv = $false; Args = @("{script}"); Match = "OWeChat-AntiRecall\main.py" }
+    [pscustomobject]@{ Id = "images";      Dir = "OWeChat-Images";      Venv = $false; Args = @("{script}"); Match = "OWeChat-Images\main.py" }
+    [pscustomobject]@{ Id = "number-bomb"; Dir = "OWeChat-NumBomb";     Venv = $false; Args = @("{script}"); Match = "OWeChat-NumBomb\main.py" }
+    [pscustomobject]@{ Id = "reminder";    Dir = "OWeChat-Remind";      Venv = $false; Args = @("{script}"); Match = "OWeChat-Remind\main.py" }
+	[pscustomobject]@{ Id = "dice-game";   Dir = "OWeChat-DisBo";       Venv = $false; Args = @("{script}"); Match = "OWeChat-DisBo\main.py" }
+    [pscustomobject]@{ Id = "social-game"; Dir = "OWeChat-SocialGame";              Venv = $false; Args = @("-X", "utf8", "-m", "game.main"); Match = "game.main" }
+    [pscustomobject]@{ Id = "llm-chat";    Dir = "OWeChat-LlmChat";         Venv = $true;  Args = @("-m", "owechat_llm", "--config", "config.json"); Match = "owechat_llm" }
+    [pscustomobject]@{ Id = "monopoly";    Dir = "OWeChat-Monopoly";    Venv = $true;  Args = @("-m", "monopoly"); Match = "-m monopoly" }
+    [pscustomobject]@{ Id = "stock-game";  Dir = "OWeChat-VirtualFinancialSystem"; Venv = $true; Args = @("-m", "stock_game", "--config", "config.json"); Match = "-m stock_game" }
     [pscustomobject]@{ Id = "license-bot"; Dir = "..\WindowUse\server";       Venv = $true;  Args = @("{script}", "--gateway-url", $LicenseGateway); Match = "wx_license_bot.py" }
 )
 
@@ -400,7 +400,7 @@ function Invoke-Status {
 
 function Show-Menu {
     Write-Host ""
-    Write-Host "HandWeChat 下游应用"
+    Write-Host "OWeChat 下游应用"
     Write-Host "  1) 启动全部"
     Write-Host "  2) 停止全部"
     Write-Host "  3) 重启全部"

@@ -1,0 +1,3 @@
+websockets>=12.0
+Pillow>=10.0
+./vendor/owechat_gateway_sdk-2026.12.30-py3-none-any.whl

@@ -1,6 +1,0 @@
-# HandWeChat 网关消费 SDK 需要从 HandWeChat 仓库构建后安装：
-#   pip install D:/Work/CodexProjects/HandWeChat/dist/sdk/handwechat_gateway_sdk-<version>-py3-none-any.whl
-# 或直接安装已发布的包：
-#   pip install handwechat-gateway-sdk
-websockets>=12.0
-httpx>=0.27

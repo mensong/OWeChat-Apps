@@ -1,0 +1,5 @@
+owechat-gateway-sdk>=2026.12.30
+
+# 测试依赖
+pytest
+freezegun

@@ -1,0 +1,2 @@
+websockets>=15.0
+owechat-gateway-sdk>=2026.12.30

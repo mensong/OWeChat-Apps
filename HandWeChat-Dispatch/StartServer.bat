@@ -1,1 +1,0 @@
-python -m handwechat_dispatch run --config config.json
